@@ -51,8 +51,12 @@ SpotX는 릴리스 태그보다 최신 기본 브랜치 커밋을 확인한다. 
 
 0.6.2의 Spicetify 버전 전환 실패를 계기로 0.6.3부터 전처리 상태도 설치 폴더에 분리한다. CLI 버전 변경 시 기존 전처리를 재사용하지 않고 원본 백업에서 다시 만든다. 이전 상태를 처음 분리할 때는 공유 백업의 신원을 가정하지 않고 검증한 공식 설치본에서 SpotX UI 원본을 준비한다. 자세한 자원 수명과 복원 및 오류 안내는 OPERATIONS.md에 기록한다. 0.6.2는 비공개 초안으로 유지하고 0.6.3은 구버전 업데이트 검증과 사용자 승인 후 공개 베타로 배포한다.
 
-## ivLyrics 라이선스 상한
+## ivLyrics 라이선스 상한 (2026-11-30 해제)
 
-ivLyrics는 v7.1.17(커밋 `3c251f7`)까지 LGPL-2.1로 공개됐고, 그 뒤 릴리스는 ivLyrics Source-Available License 1.0을 따른다. 이 라이선스는 다른 제품이나 설치 프로그램에 묶어 재배포하는 것을 허용하지 않는다(원본 저장소 NOTICE.md, 원작자가 2026-11-24에 남긴 이슈 #13). 그래서 components.json의 ivlyrics 항목에 `max_version`(7.1.17)과 사유를 둔다.
+ivLyrics 원작자는 2026-11-24 원본 저장소를 ivLyrics Source-Available License 1.0으로 바꾸었고(원본 커밋 `efed56f`), 같은 날 이 저장소 이슈 #13에서 7.1.14 번들 제거를 요청했다가 철회했다. 0.9.8은 마지막 LGPL-2.1 릴리스인 7.1.17까지만 받도록 components.json의 ivlyrics 항목에 `max_version`(7.1.17)을 두었다.
 
-`dependencies.load()`는 선택 버전이 상한을 넘는 목록을 거부하므로 promote, 호환성 검사, 설치본 빌드, 손으로 고친 목록이 모두 막힌다. `upstream_updates.py stage`는 상한을 넘는 태그를 네트워크 접근 전에 거부한다. 원본 확인은 상한을 넘는 최신 버전을 `license-blocked`로 표시해 자동 초안 후보에서 빼고, `report_upstream.py`는 버전이 들어가지 않은 제목(「라이선스 상한: ivLyrics 7.1.17 이후 버전은 반영 불가」)의 이슈를 한 번만 연다. 원본 라이선스가 다시 바뀌지 않는 한 상한을 올리지 않는다.
+원작자는 2026-11-25 이슈 #13 댓글에서 라이선스를 LGPL-2.1로 되돌릴 예정이고, 이 프로젝트처럼 서드파티 Spotify 클라이언트에 ivLyrics를 올리는 경우는 그대로 사용해도 된다고 밝혔다. 원본은 2026-11-26 커밋 `feb6fd4`(Restore LGPL v2.1 for ivLyrics PC)로 LICENSE를 LGPL-2.1로 되돌렸다. v7.2.0, v8.0.0, v8.0.1, v8.0.2 태그의 LICENSE가 모두 LGPL-2.1이고(2026-11-30 GitHub API로 확인), Source-Available License로 태그된 릴리스는 없다. 그래서 0.9.10부터 ivlyrics 항목의 `max_version`을 뺐다. 원본 이슈 탭에는 라이선스 관련 이슈가 없고, 근거는 이 저장소의 이슈 #13과 원본 커밋이다.
+
+상한 장치는 다른 구성 요소에도 쓸 수 있도록 남긴다. 항목에 `max_version`이 있으면 `dependencies.load()`가 선택 버전이 상한을 넘는 목록을 거부하고, `upstream_updates.py stage`는 상한을 넘는 태그를 네트워크 접근 전에 거부한다. 원본 확인은 상한을 넘는 최신 버전을 `license-blocked`로 표시해 자동 초안 후보에서 빼고, `report_upstream.py`는 버전이 들어가지 않은 제목의 이슈를 한 번만 연다.
+
+복원 커밋은 README에 ivLyrics 서버 이용 정책을 추가했다. `ivlis.kr`, `ivl.is`와 하위 도메인으로 가는 앱의 자동 요청은 공식 배포본과 사전 승인된 클라이언트에만 허용한다는 내용이다. 동봉한 ivLyrics는 0.9.x 전부터 이 서버(`lyrics.api.ivl.is`의 싱크 데이터, `ivlis.kr`의 프록시 등)를 그대로 호출한다. 원작자의 2026-11-25 댓글을 이 프로젝트에 대한 승인으로 볼지는 소유자 판단으로 남긴다.

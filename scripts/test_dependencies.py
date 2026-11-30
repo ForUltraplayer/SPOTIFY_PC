@@ -54,6 +54,7 @@ class DependenciesTest(unittest.TestCase):
 
     def test_manifest_enforces_max_version(self):
         data = copy.deepcopy(load())
+        data['components']['ivlyrics']['max_version'] = '7.1.17'
         with tempfile.TemporaryDirectory() as area:
             path = Path(area, 'components.json')
             data['components']['ivlyrics']['version'] = '7.1.18'
@@ -74,7 +75,9 @@ class DependenciesTest(unittest.TestCase):
         self.assertNotIn('max_version', allowed)
 
     def test_license_blocked_candidate_is_rejected_before_network_access(self):
-        with patch('upstream_updates.api') as api:
+        data = copy.deepcopy(load())
+        data['components']['ivlyrics']['max_version'] = '7.1.17'
+        with patch('upstream_updates.api') as api, patch('upstream_updates.load', return_value=data):
             with self.assertRaisesRegex(ValueError, 'license limit'): stage('ivlyrics', 'v7.1.18', Path('unused'))
             api.assert_not_called()
 
