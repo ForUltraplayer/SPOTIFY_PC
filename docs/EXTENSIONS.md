@@ -71,7 +71,7 @@
 ### Java 런타임
 
 - jlink로 실행기에 필요한 모듈만 담은 최소 Java 런타임을 설치본에 넣는다. 모듈은 jdeps로 확인한 java.base, java.desktop, java.instrument, java.logging, jdk.dynalink, jdk.httpserver, jdk.unsupported에 HTTPS용 jdk.crypto.ec를 더한 8 개다.
-- 원본은 Eclipse Temurin JDK 21.0.13+9 Windows x64 zip(205,421,281 바이트, Adoptium 공개 SHA-256과 일치)이다. 이 JDK는 빌드 도구로만 쓰고 설치본에는 jlink 결과(`ext-runtime`)만 들어간다. jlink는 JDK의 `legal` 고지를 런타임 안에 그대로 복사한다.
+- 원본은 Eclipse Temurin JDK 21.0.13.1+2 Windows x64 zip(205,447,663 바이트, Adoptium 공개 SHA-256과 일치)이다. 0.9.10에서 21.0.13+9를 보안 수정판으로 교체했다. 이 JDK는 빌드 도구로만 쓰고 설치본에는 jlink 결과(`ext-runtime`)만 들어간다. jlink는 JDK의 `legal` 고지를 런타임 안에 그대로 복사한다.
 - 측정(2026-11-02, 이 PC): `--strip-debug --no-man-pages --no-header-files --compress=zip-9`로 만든 런타임은 압축 전 48 MB이고, 만드는 데 약 4 초 걸렸다. 이 런타임에서 실행기가 0.2 초 만에 `READY`를 냈다. 설치본(NSIS 압축) 증가량은 아직 재지 않았다.
 - `scripts/extension_toolchain.py`가 빌드 때 런타임을 만들고, 실행기 jar를 `extensions/extensions-pc.jar`에 두고, 그 런타임으로 실행기를 한 번 띄워 `READY`를 확인한다. 실행기 jar에 든 라이브러리 고지(Kotlin, kotlinx, OkHttp, Okio는 Apache-2.0, Rhino는 MPL-2.0)를 `licenses/`에 쓴다.
 - 검토한 대안: 사용자 PC에 Java 설치를 요구하는 방식은 설치 부담 때문에 택하지 않는다. GraalVM native-image는 Rhino의 리플렉션 처리가 불확실해 시도하지 않았다.
