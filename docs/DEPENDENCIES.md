@@ -59,4 +59,18 @@ ivLyrics 원작자는 2026-11-24 원본 저장소를 ivLyrics Source-Available L
 
 상한 장치는 다른 구성 요소에도 쓸 수 있도록 남긴다. 항목에 `max_version`이 있으면 `dependencies.load()`가 선택 버전이 상한을 넘는 목록을 거부하고, `upstream_updates.py stage`는 상한을 넘는 태그를 네트워크 접근 전에 거부한다. 원본 확인은 상한을 넘는 최신 버전을 `license-blocked`로 표시해 자동 초안 후보에서 빼고, `report_upstream.py`는 버전이 들어가지 않은 제목의 이슈를 한 번만 연다.
 
-복원 커밋은 README에 ivLyrics 서버 이용 정책을 추가했다. `ivlis.kr`, `ivl.is`와 하위 도메인으로 가는 앱의 자동 요청은 공식 배포본과 사전 승인된 클라이언트에만 허용한다는 내용이다. 동봉한 ivLyrics는 0.9.x 전부터 이 서버(`lyrics.api.ivl.is`의 싱크 데이터, `ivlis.kr`의 프록시 등)를 그대로 호출한다. 원작자의 2026-11-25 댓글을 이 프로젝트에 대한 승인으로 볼지는 소유자 판단으로 남긴다.
+복원 커밋은 README에 ivLyrics 서버 이용 정책을 추가했다. `ivlis.kr`, `ivl.is`와 하위 도메인으로 가는 앱의 자동 요청은 공식 배포본과 사전 승인된 클라이언트에만 허용한다는 내용이다. 동봉한 ivLyrics는 0.9.x 전부터 이 서버(`lyrics.api.ivl.is`의 싱크 데이터, `ivlis.kr`의 프록시 등)를 그대로 호출한다. 소유자는 원작자의 2026-11-25 댓글을 이 프로젝트에 대한 서버 이용 승인으로 보기로 했다(2026-11-30, THIRD_PARTY_NOTICES.md에 근거 링크).
+
+## ivLyrics 반영 보류 (2026-11-30)
+
+ivLyrics 7.2.0부터 소스가 `src/` 트리로 옮겨지고 esbuild 빌드(`index.js`, `startup.js`, `style.css` 생성)로 바뀌었다. 한글판 동기화 패치(`patch_ivlyrics_sync.py`)의 기준점은 8.0.2에서 20개 중 1개만 맞고 계약 검사가 읽는 파일 배치도 달라, 이식 전에는 후보 검사를 통과할 수 없다. 라이선스 상한을 뺀 뒤 그대로 두면 매일 자동 초안이 8.0.2를 후보로 받아 실패하고 같은 실행의 Spicetify 후보까지 중단되므로, 라이선스와 별개인 보류 장치를 둔다.
+
+| 위치 | 동작 |
+| --- | --- |
+| components.json | ivlyrics `hold_from` 7.2.0, `hold_reason` |
+| `upstream_updates.py check` | 최신 버전이 `hold_from` 이상이면 `held`로 표시, 자동 초안 후보에서 제외 |
+| `upstream_updates.py stage` | `hold_from` 이상 태그를 네트워크 접근 전에 거부 |
+| `auto_draft.py` | `candidate`만 처리하므로 Spicetify 등 다른 후보는 그대로 진행, 후보가 없으면 실패 없이 종료 |
+| `report_upstream.py` | 버전 없는 제목(「반영 보류: ivLyrics 7.2.0 이후 버전은 이식 전까지 자동 반영 안 함」)의 이슈를 한 번만 생성 |
+
+`load()`는 보류를 검사하지 않는다. 이식을 마치면 버전을 올리면서 `hold_from`을 지우거나 다음 기준으로 올린다.

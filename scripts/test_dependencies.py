@@ -82,4 +82,32 @@ class DependenciesTest(unittest.TestCase):
             api.assert_not_called()
 
 
+    def test_held_release_is_not_a_candidate_while_others_still_are(self):
+        # The real manifest holds ivLyrics from 7.2.0; Spicetify in the same check stays an ordinary candidate.
+        real = load()['components']
+        data = {'components': {name: real[name] for name in ('ivlyrics', 'spicetify')}}
+        tags = {real['ivlyrics']['repository']: 'v8.0.2', real['spicetify']['repository']: 'v9.0.0'}
+        get = lambda path: {'tag_name': tags[path.rsplit('/releases/', 1)[0]], 'html_url': 'https://github.com/x/releases/tag/'+tags[path.rsplit('/releases/', 1)[0]]}
+        rows = {row['component']: row for row in check(data, get=get)['components']}
+        self.assertEqual('held', rows['ivlyrics']['status'])
+        self.assertEqual('7.2.0', rows['ivlyrics']['hold_from'])
+        self.assertTrue(rows['ivlyrics']['reason'])
+        self.assertEqual('candidate', rows['spicetify']['status'])
+        import auto_draft
+        self.assertEqual([('spicetify', 'v9.0.0', '9.0.0')], auto_draft.candidates(check(data, get=get)))
+
+    def test_hold_starts_at_its_version(self):
+        data = {'components': {'ivlyrics': {'repository': 'a/b', 'version': '7.1.17', 'hold_from': '7.2.0', 'hold_reason': 'r'}}}
+        below = check(data, get=lambda _: {'tag_name': 'v7.1.18', 'html_url': 'u'})['components'][0]
+        self.assertEqual('candidate', below['status'])
+        self.assertNotIn('hold_from', below)
+        at = check(data, get=lambda _: {'tag_name': 'v7.2.0', 'html_url': 'u'})['components'][0]
+        self.assertEqual(('held', 'r'), (at['status'], at['reason']))
+
+    def test_held_candidate_is_rejected_before_network_access(self):
+        with patch('upstream_updates.api') as api:
+            with self.assertRaisesRegex(ValueError, 'held until ported'): stage('ivlyrics', 'v8.0.2', Path('unused'))
+            api.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()

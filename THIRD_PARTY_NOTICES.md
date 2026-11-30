@@ -11,13 +11,15 @@
 
 PyKakasi의 원본 주소는 설치된 배포 정보에 기록된 [codeberg.org/miurahr/pykakasi](https://codeberg.org/miurahr/pykakasi)이다. 현재 개발용 `vendor/`에는 원본 배포 패키지의 고지가 있으나 이 폴더는 Git과 소스 초안에서 제외한다.
 
-Spotify 실행 파일은 배포하지 않는다. EXE 설치본에는 Spicetify 2.46.3과 ivLyrics 7.0.16 및 각각의 LGPL-2.1 원문과 전체 대응 소스 압축을 포함한다. ivLyrics의 등록 인터페이스에 발음 제공자를 연결하고 공개한 LyricsPlus 파서를 사용한다. Spotify 계정 정보와 인증 토큰을 소스나 배포물에 넣지 않는다.
+Spotify 실행 파일은 배포하지 않는다. EXE 설치본에는 Spicetify 2.46.7과 ivLyrics 7.1.17 및 각각의 LGPL-2.1 원문과 전체 대응 소스 압축을 포함한다. ivLyrics의 등록 인터페이스에 발음 제공자를 연결하고 공개한 LyricsPlus 파서를 사용한다. Spotify 계정 정보와 인증 토큰을 소스나 배포물에 넣지 않는다.
 
 한음과 나무위키 등에서 읽은 가사는 개인 PC에서 대조하고 캐시한다. 가사 전체와 개인 캐시는 배포물에 포함하지 않는다. 한음의 이용 조건에는 앞선 조사에서 확인하지 못한 항목이 남아 있으며 정식 배포 전에 확인해야 한다.
 
 Copyright (C) 2026 ForUltraplayer. 이 프로젝트의 독자 소스는 루트 LICENSE의 GPL-3.0-or-later로 배포한다. android/patches의 Myspoti 파생 수정은 해당 원본의 GPL-3.0 고지를 유지하며 android/LICENSE를 함께 제공한다.
 
 ivLyrics의 LyricsPlus 제공자와 결과 계약을 참조하는 호환 어댑터를 포함하며 해당 프로젝트의 LGPL-2.1 원문을 licenses/ivLyrics-LGPL-2.1.txt에 보존한다. 원본 ivLyrics 전체와 라이브러리 실행 파일은 소스 압축에 포함하지 않으며 EXE 설치본에는 포함한다.
+
+동봉한 ivLyrics는 원본 그대로 ivLis Studio 서버(`ivlis.kr`, `ivl.is`와 하위 도메인)에 요청한다. 원본 README의 서버 이용 정책은 공식 배포본과 사전 승인된 클라이언트만 허용하며, 원작자는 2026-11-25 [이슈 #13 댓글](https://github.com/ForUltraplayer/SPOTIFY_PC/issues/13)에서 서드파티 Spotify 클라이언트에 ivLyrics를 올리는 이 프로젝트는 그대로 사용해도 된다고 밝혔다. 이 프로젝트는 이 댓글을 서버 이용 승인으로 본다. ivLyrics 7.1.17 이하와 2026-11-26 복원 커밋([`feb6fd4`](https://github.com/ivLis-Studio/ivLyrics/commit/feb6fd4afb58674eb633e61c6ffe8469101b3e98)) 이후의 원본 코드는 LGPL-2.1이다.
 
 안드로이드에서 추가한 Kuromoji 0.9.0은 Apache-2.0이며 IPADIC 사전의 원본 고지에는 NAIST 등의 저작권·면책 조건이 포함된다. 캐시된 원본 JAR의 LICENSE와 NOTICE를 licenses/Kuromoji-Apache-2.0.txt 및 licenses/Kuromoji-IPADIC-NOTICE.md에 보존한다. jsoup은 MIT이며 Android 원본과 함께 빌드되는 외부 의존성의 고지는 APK 패키징에서도 유지한다.
 
@@ -26,8 +28,8 @@ ivLyrics의 LyricsPlus 제공자와 결과 계약을 참조하는 호환 어댑�
 | 구성 요소 | 버전 | 라이선스 | 제공 방식 |
 | --- | --- | --- | --- |
 | CPython 내장 배포 | 3.13.17 x64 | PSF 및 포함된 제삼자 고지 | runtime/LICENSE.txt와 licenses/Python-LICENSE.txt |
-| Spicetify CLI | 2.46.3 | LGPL-2.1 | 원본 바이너리와 라이선스 및 전체 대응 소스 압축 |
-| ivLyrics PC | 7.0.16 | LGPL-2.1 | 전체 원본 소스와 대응 소스 압축 |
+| Spicetify CLI | 2.46.7 | LGPL-2.1 | 원본 바이너리와 라이선스 및 전체 대응 소스 압축 |
+| ivLyrics PC | 7.1.17 | LGPL-2.1 | 전체 원본 소스와 대응 소스 압축 |
 | NSIS 설치 도구와 기본 zlib 압축 | 3.13 | zlib/libpng 등 원본 COPYING | licenses/NSIS-COPYING.txt |
 | SpotX 패치 | 3cfbdfd1fac3dc755155e434116e28b51acfec07 | MIT, Copyright (c) 2021-2026 amd64fox | third_party/spotx/LICENSE와 원본 전체 및 분리 패치 소스 |
 | Java 런타임(Eclipse Temurin, jlink 축소본) | 21.0.13.1+2 | GPL-2.0 with Classpath Exception 및 포함된 제삼자 고지 | ext-runtime/legal의 원본 고지, 대응 소스는 https://github.com/adoptium/jdk21u/tree/jdk-21.0.13.1+2 |

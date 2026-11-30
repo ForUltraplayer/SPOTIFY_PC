@@ -66,5 +66,17 @@ class ReportUpstreamTest(unittest.TestCase):
         self.assertIn('Source-Available License 1.0', text)
 
 
+    def test_held_report_uses_one_fixed_title_and_explains_the_hold(self):
+        row = {'component': 'ivlyrics', 'status': 'held', 'current': '7.1.17', 'latest': '8.0.2', 'hold_from': '7.2.0',
+               'reason': 'esbuild-built src/ tree', 'url': 'https://github.com/ivLis-Studio/ivLyrics/releases/tag/v8.0.2'}
+        prefix, title, text = report_upstream.report(row, {'repository': 'ivLis-Studio/ivLyrics', 'version': '7.1.17'},
+                                                     get=lambda _: self.fail('no network expected'))
+        expected = '반영 보류: ivLyrics 7.2.0 이후 버전은 이식 전까지 자동 반영 안 함'
+        self.assertEqual((expected, expected), (prefix, title))
+        for part in ('8.0.2', '7.1.17', 'esbuild-built src/ tree', 'hold_from'): self.assertIn(part, text)
+        # A later release gives the same title, so publish() reports it as known instead of opening another issue.
+        self.assertEqual(title, report_upstream.report(dict(row, latest='8.1.0'), {'version': '7.1.17'})[1])
+
+
 if __name__ == '__main__':
     unittest.main()

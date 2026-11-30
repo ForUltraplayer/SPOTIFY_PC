@@ -42,6 +42,19 @@ def report(row, item, get=api):
                 '자동 스테이징과 초안 릴리스는 라이선스 상한을 넘는 버전을 거부한다. '
                 '원본 라이선스가 바뀌지 않는 한 배포판은 현재 버전으로 유지한다.\n')
         return title, title, text
+    if row.get('status') == 'held':
+        title = '반영 보류: '+name+' '+row['hold_from']+' 이후 버전은 이식 전까지 자동 반영 안 함'
+        current = item.get('version') or row.get('current', '')
+        latest = row['latest']+(' ('+row['url']+')' if row.get('url') else '')
+        text = ('**'+name+'** 최신 원본 버전 '+row['latest']+' 확인 — 보류 기준 '+row['hold_from']+' 이상\n\n'
+                '| 항목 | 내용 |\n| --- | --- |\n'
+                +('| 현재 버전 | '+current+' |\n' if current else '')
+                +'| 보류 기준 | '+row['hold_from']+' 이상 |\n'
+                +'| 확인 당시 최신 원본 | '+latest+' |\n'
+                +'| 사유 | '+row['reason']+' |\n\n'
+                '자동 스테이징과 초안 릴리스는 보류 기준 이상의 버전을 후보로 받지 않는다. 다른 구성 요소의 후보는 그대로 처리한다. '
+                '이식을 마치면 components.json의 hold_from을 지우거나 올린다. 이 이슈는 이후 버전이 나와도 새로 만들지 않는다.\n')
+        return title, title, text
     if row['component'] == 'spotify':
         return ('원본 업데이트: Spotify ', '원본 업데이트: Spotify 설치 파일 '+str(row['bytes'])+' 바이트',
                 '공식 설치 파일의 크기가 '+str(item['bytes'])+' 바이트에서 '+str(row['bytes'])+' 바이트로 바뀌었다. '
@@ -84,7 +97,7 @@ def publish(prefix, title, text, run=gh):
 
 def main():
     data = load()
-    rows = [row for row in check(data)['components'] if row['status'] in ('candidate', 'license-blocked') and row['component'] in NAMES]
+    rows = [row for row in check(data)['components'] if row['status'] in ('candidate', 'license-blocked', 'held') and row['component'] in NAMES]
     if rows: gh('label', 'create', LABEL, '--repo', REPO, '--color', '0E8A16', '--description', '원본 구성 요소 변경 알림', '--force')
     for row in rows:
         prefix, title, text = report(row, data['components'][row['component']])

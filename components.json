@@ -18,6 +18,8 @@
     },
     "ivlyrics": {
       "version": "7.1.17",
+      "hold_from": "7.2.0",
+      "hold_reason": "ivLyrics 7.2.0 moved to an esbuild-built src/ tree; the Hangul sync patch and contract checks must be ported before a release from 7.2.0 on can be bundled.",
       "revision": "f48fb66a87369000a2bb48d02e4632c1a66aa4d1",
       "repository": "ivLis-Studio/ivLyrics",
       "track": "release",

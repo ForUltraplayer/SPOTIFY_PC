@@ -43,6 +43,9 @@ def check(data, get=api, head=None):
                       'status': 'current' if current == version else 'candidate', 'url': url}
             if item.get('track') != 'commit' and 'max_version' in item and tuple(map(int, version.split('.'))) > tuple(map(int, item['max_version'].split('.'))):
                 result.update(status='license-blocked', max_version=item['max_version'], reason=item.get('max_version_reason', ''))
+            elif item.get('track') != 'commit' and 'hold_from' in item and tuple(map(int, version.split('.'))) >= tuple(map(int, item['hold_from'].split('.'))):
+                # Not a licence limit: a release that needs porting stays out of automatic drafts until the hold moves.
+                result.update(status='held', hold_from=item['hold_from'], reason=item.get('hold_reason', ''))
             if item.get('watch_prereleases'):
                 beta = next((r for r in get(repo+'/releases?per_page=20') if r['prerelease'] and not r['draft']), None)
                 if beta: result['beta'] = {'tag': beta['tag_name'], 'url': beta['html_url']}
@@ -89,6 +92,8 @@ def stage(component, tag, output):
         raise ValueError('Candidate must be newer than the selected version')
     if 'max_version' in item and tuple(map(int, version.split('.'))) > tuple(map(int, item['max_version'].split('.'))):
         raise ValueError('Candidate exceeds license limit: '+component+' '+version+' > '+item['max_version'])
+    if 'hold_from' in item and tuple(map(int, version.split('.'))) >= tuple(map(int, item['hold_from'].split('.'))):
+        raise ValueError('Candidate is held until ported: '+component+' '+version+' >= '+item['hold_from'])
     release = api(repo+'/releases/tags/'+tag)
     if release['draft'] or release['prerelease']: raise ValueError('Not a stable release')
     revision = api(repo+'/commits/'+tag)['sha']
