@@ -53,7 +53,7 @@ SpotX는 릴리스 태그보다 최신 기본 브랜치 커밋을 확인한다. 
 
 ## ivLyrics 라이선스 상한 (2026-11-30 해제)
 
-ivLyrics 원작자는 2026-11-24 원본 저장소를 ivLyrics Source-Available License 1.0으로 바꾸었고(원본 커밋 `efed56f`), 같은 날 이 저장소 이슈 #13에서 7.1.14 번들 제거를 요청했다가 철회했다. 0.9.8은 마지막 LGPL-2.1 릴리스인 7.1.17까지만 받도록 components.json의 ivlyrics 항목에 `max_version`(7.1.17)을 두었다.
+ivLyrics 원작자는 2026-11-24 원본 저장소를 ivLyrics Source-Available License 1.0으로 바꾸었고(원본 커밋 `efed56f`), 같은 날 이 저장소 이슈 #13에서 7.1.14 번들 제거를 요청했고, 이후 본문을 고쳐 요청을 철회했다(본문 수정 시각은 확인하지 못함). 0.9.8은 마지막 LGPL-2.1 릴리스인 7.1.17까지만 받도록 components.json의 ivlyrics 항목에 `max_version`(7.1.17)을 두었다.
 
 원작자는 2026-11-25 이슈 #13 댓글에서 라이선스를 LGPL-2.1로 되돌릴 예정이고, 이 프로젝트처럼 서드파티 Spotify 클라이언트에 ivLyrics를 올리는 경우는 그대로 사용해도 된다고 밝혔다. 원본은 2026-11-26 커밋 `feb6fd4`(Restore LGPL v2.1 for ivLyrics PC)로 LICENSE를 LGPL-2.1로 되돌렸다. v7.2.0, v8.0.0, v8.0.1, v8.0.2 태그의 LICENSE가 모두 LGPL-2.1이고(2026-11-30 GitHub API로 확인), Source-Available License로 태그된 릴리스는 없다. 그래서 0.9.10부터 ivlyrics 항목의 `max_version`을 뺐다. 원본 이슈 탭에는 라이선스 관련 이슈가 없고, 근거는 이 저장소의 이슈 #13과 원본 커밋이다.
 
