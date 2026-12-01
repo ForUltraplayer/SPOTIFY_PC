@@ -20,7 +20,7 @@ Spotify, SpotX, Python을 미리 깔아 둘 필요 없습니다. 설치 파일�
 2. 설치 폴더를 고릅니다. 기본값은 `%LOCALAPPDATA%\Programs\SpotifyHangul`입니다.
 3. 설치 중에 공식 Spotify 파일(약 150 MB)을 내려받습니다.
 
-베타라 코드 서명은 없습니다.
+코드 서명은 없습니다.
 
 ## 사용
 
@@ -143,7 +143,7 @@ Spotify, SpotX, Python을 미리 깔아 둘 필요 없습니다. 설치 파일�
 
 ## 테스트 환경
 
-Windows 11 x64 / Spotify 1.3.6.1921 / Spicetify 2.46.4 / ivLyrics 7.0.16
+Windows 11 x64 / Spotify 1.3.9.2055 / Spicetify 2.46.7 / ivLyrics 7.1.17
 
 ## 저장 데이터
 

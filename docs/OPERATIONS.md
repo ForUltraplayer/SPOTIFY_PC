@@ -54,7 +54,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "선택한 설치폴더\
 
 0.7.4부터 시작 때의 백그라운드 확인은 새 버전을 조용히 내려받지 않고 확인창을 띄운다(`update-ui.ps1`, WinForms, 맨 위 표시). 「아니요」는 `declined`를 기록하고 다음 확인 간격 뒤에 다시 묻는다. 「예」는 진행률 창에서 내려받고 크기, SHA-256, 파일 버전을 확인한 뒤 Spotify 프로세스에 닫기 요청을 보낸다. 닫히지 않은 프로세스만 강제로 종료하고 `Setup.exe /S`로 설치한 다음 바로가기와 같은 명령으로 다시 실행한다. 설치가 실패하면 설치 프로그램의 복원 뒤 이전 버전을 다시 실행한다. 이미 내려받아 둔 `pending.json`과 `Update.exe`(`-Interactive`)는 기존처럼 창 없이 적용한다. 0.7.3 이하 설치본은 0.7.4를 기존 방식(조용히 내려받아 다음 실행 때 적용)으로 받는다.
 
-Spotify 프로필 메뉴의 「Spotify 한글 가사 (버전) · 업데이트 확인」은 도우미의 `POST /update/check`를 부른다. 도우미는 `auto-update.ps1 -Mode Check -IgnoreInterval -Manual`을 창 없는 콘솔의 PowerShell로 분리 실행하고, 결과(새 버전 확인창, 최신 버전 안내, 오류)는 업데이터 창이 보여 준다. 확인이 겹치면 업데이트 잠금으로 두 번째 창을 막는다. 바로가기처럼 `conhost.exe --headless`를 쓰면 도우미가 넘기는 빈 표준 입력을 콘솔 호스트가 입력 종료로 읽어 업데이터가 곧바로 끝났다. 2026-10-28 이 PC에서 확인했고, `CREATE_NO_WINDOW`로 실행하면 창이 정상으로 뜨고 터미널 창도 생기지 않았다.
+Spotify 프로필 메뉴의 「Spotify-ex (버전) · 업데이트 확인」은 도우미의 `POST /update/check`를 부른다. 도우미는 `auto-update.ps1 -Mode Check -IgnoreInterval -Manual`을 창 없는 콘솔의 PowerShell로 분리 실행하고, 결과(새 버전 확인창, 최신 버전 안내, 오류)는 업데이터 창이 보여 준다. 확인이 겹치면 업데이트 잠금으로 두 번째 창을 막는다. 바로가기처럼 `conhost.exe --headless`를 쓰면 도우미가 넘기는 빈 표준 입력을 콘솔 호스트가 입력 종료로 읽어 업데이터가 곧바로 끝났다. 2026-10-28 이 PC에서 확인했고, `CREATE_NO_WINDOW`로 실행하면 창이 정상으로 뜨고 터미널 창도 생기지 않았다.
 
 데스크톱 가사창 자동 실행도 0.7.4에서 다시 넣었다. 이번에는 시작 스크립트가 아니라 ivLyrics의 「데스크탑 오버레이 사용」이 켜져 있고 가사창이 연결되지 않았을 때만 실행한다. ivLyrics 가사 화면이 열릴 때와 YouTube 곡의 「가사 열기」 때 도우미의 `POST /overlay/launch`를 부르며, 같은 요청은 30 초에 한 번으로 제한한다. 도우미는 `%LOCALAPPDATA%\lyrics-plus-overlay\lyrics-plus-overlay.exe` 고정 경로만 실행하고, 같은 이름의 프로세스가 있으면 실행하지 않는다. 프로세스 확인은 포트 15000 연결이 아니라 프로세스 목록으로 한다. 시작 중인 가사창은 아직 포트를 열지 않았고, 일부 PC에서 리스너 목록이 잘못 보고되기 때문이다. 원본 ivLyrics 7.0.16의 `openOverlayApp()`은 정의만 있고 호출되지 않으며 등록되지 않은 `ivLyrics://` 주소를 쓴다. Spotify 페이지에서 `ivlyrics-overlay://`를 `window.open`, 링크 클릭, 숨은 iframe으로 여는 방법은 2026-10-28 이 PC에서 모두 실행되지 않아 도우미가 실행하는 방식을 택했다. 실패한 설치의 동일 버전 자동 적용은 중단하며 수동 Update.exe로 다시 시도할 수 있다.
 
@@ -90,7 +90,7 @@ Spotify 프로필 메뉴의 「Spotify 한글 가사 (버전) · 업데이트 �
 
 0.7.9부터 SpotX 실행 동안만 오류 처리를 `Continue`로 바꿔 전체 출력을 `spotx-install.log`에 남기고, 종료 코드로 실패를 판단한다. 실패하면 로그의 마지막 40줄을 bootstrap 오류 문구에 붙인다. 이 문구는 설치 창 세부 정보와 `install.log`에 남는다. `test_bootstrap.ps1`은 여러 줄로 감기는 긴 오류를 내는 가짜 SpotX로 전체 문구가 남는지 검사하며, 이 시험은 0.7.8 방식에서 실패한다. 해당 사용자의 SpotX 실패 원인 자체는 아직 확인하지 않았다.
 
-0.7.9는 진단 기록만 바꾼 버전이라 GitHub 시험판(prerelease)으로 게시하고, README와 정식 다운로드는 0.7.8을 유지한다. 0.7.0 이후 업데이터는 시험판을 건너뛴다. 게시 직후 약 3 분 동안은 정식판으로 올라가 있었다.
+0.7.9는 진단 기록만 바꾼 버전이라 GitHub 시험판(prerelease)으로 게시했고, 당시 README와 정식 다운로드는 0.7.8을 유지했다. 0.7.0 이후 업데이터는 시험판을 건너뛴다. 게시 직후 약 3 분 동안은 정식판으로 올라가 있었다.
 
 정정(2026-10-30): 0.7.9를 게시할 때 이 오류가 `failure.txt`에 남는다고 적었으나 사실이 아니었다. `failure.txt`는 `payload-transaction.ps1`이 마지막으로 던진 한 줄(`Spotify integration failed. ...`)만 저장하고, bootstrap 오류는 그 경로로 전달되지 않는다. 당시 시험은 SpotX 실행 함수와 `spotx-install.log`까지만 확인했다. 같은 제보자가 0.7.9로 다시 설치해 보낸 `failure.txt`에도 이 한 줄만 있었다. 상세 내용은 복구 폴더의 `failed\install.log`와 `failed\spotx-install.log`에 있다.
 
@@ -125,7 +125,7 @@ GitHub 공개 API와 이 소유자의 릴리스 자산 주소만 사용하고 �
 
 ## 0.6.3 전처리 상태 분리와 오류 안내
 
-0.6.2는 업데이트 실패로 비공개 초안으로 전환했고 수정한 0.6.3을 공개 베타로 배포한다. 이전에는 SPICETIFY_CONFIG만 지정해 실제 Backup과 Extracted가 APPDATA의 공유 폴더에 남는 결함이 있었다. Spicetify 원본의 GetStateFolder 구현에서 이 동작을 확인했다. 0.6.3은 설치 훅의 자식 프로세스에만 SPICETIFY_STATE를 지정하고 설치 폴더 안의 별도 상태를 사용한다. 전역 환경 변수와 자동 시작은 등록하지 않는다.
+0.6.2는 업데이트 실패로 비공개 초안으로 전환했고 수정한 0.6.3을 공개 베타로 배포했다. 이전에는 SPICETIFY_CONFIG만 지정해 실제 Backup과 Extracted가 APPDATA의 공유 폴더에 남는 결함이 있었다. Spicetify 원본의 GetStateFolder 구현에서 이 동작을 확인했다. 0.6.3은 설치 훅의 자식 프로세스에만 SPICETIFY_STATE를 지정하고 설치 폴더 안의 별도 상태를 사용한다. 전역 환경 변수와 자동 시작은 등록하지 않는다.
 
 처음 전환할 때는 기존 공유 백업이 해당 통합 클라이언트의 자료인지 확정할 수 없어 그대로 복사하지 않는다. 검증한 공식 Spotify 설치 파일 약 150 MB를 내려받아 SpotX가 적용된 UI 원본을 다시 준비한다. 이후에는 자체 백업을 사용한다. 공유 백업과 기존 Spotify 실행 파일을 변경하지 않으며 설정, 앱 코드와 Spotify Apps 및 자체 전처리를 이번 시도 직전 상태로 복원할 수 있게 보존한다.
 

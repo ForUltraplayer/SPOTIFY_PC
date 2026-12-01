@@ -20,7 +20,7 @@ No need to install Spotify, SpotX or Python first. The installer includes Python
 2. Pick an install folder (default: `%LOCALAPPDATA%\Programs\SpotifyHangul`).
 3. The installer downloads the official Spotify files (~150 MB).
 
-The beta EXE is not code-signed.
+The EXE is not code-signed.
 
 ## Usage
 
@@ -143,7 +143,7 @@ Spotify's own auto-update is blocked to keep the patches. New Spotify versions c
 
 ## Tested on
 
-Windows 11 x64 / Spotify 1.3.6.1921 / Spicetify 2.46.4 / ivLyrics 7.0.16
+Windows 11 x64 / Spotify 1.3.9.2055 / Spicetify 2.46.7 / ivLyrics 7.1.17
 
 ## Stored data
 
