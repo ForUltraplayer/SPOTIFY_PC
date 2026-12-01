@@ -208,13 +208,26 @@ try {
             $ProgressPreference='SilentlyContinue'
             # Spotify replaces the file behind its unversioned URL on each release. When the size no longer matches the
             # pinned build, take that build from the versioned mirror SpotX uses; Test-SpotifyInstaller still checks
-            # its size, SHA-256 and Spotify AB signature.
+            # its size, SHA-256 and Spotify AB signature. A failed size check or download at the official address
+            # also falls back to the mirror, once.
             $url=$components.spotify.url
-            if ([long](Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 30).Headers['Content-Length'] -ne $components.spotify.bytes) {
-                Write-Output (Get-Text ('공식 주소의 Spotify가 검증 버전과 달라 미러에서 '+$components.spotify.version+' 버전을 내려받습니다.') ('The official Spotify download is not the verified version, so version '+$components.spotify.version+' is downloaded from a mirror.'))
-                $url=$components.spotify.mirror
+            $mirror=$components.spotify.mirror
+            $officialBytes=$null
+            try { $officialBytes=[long](Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 30).Headers['Content-Length'] }
+            catch {
+                Write-Output ((Get-Text ('공식 주소의 Spotify를 확인하지 못해 미러에서 '+$components.spotify.version+' 버전을 내려받습니다: ') ('The official Spotify download could not be checked, so version '+$components.spotify.version+' is downloaded from a mirror: '))+$_.Exception.Message)
+                $url=$mirror
             }
-            Invoke-WebRequest -Uri $url -OutFile $download -UseBasicParsing -TimeoutSec 180
+            if ($url -ne $mirror -and $officialBytes -ne $components.spotify.bytes) {
+                Write-Output (Get-Text ('공식 주소의 Spotify가 검증 버전과 달라 미러에서 '+$components.spotify.version+' 버전을 내려받습니다.') ('The official Spotify download is not the verified version, so version '+$components.spotify.version+' is downloaded from a mirror.'))
+                $url=$mirror
+            }
+            try { Invoke-WebRequest -Uri $url -OutFile $download -UseBasicParsing -TimeoutSec 180 }
+            catch {
+                if ($url -eq $mirror) { throw }
+                Write-Output ((Get-Text '공식 주소에서 내려받지 못해 미러에서 다시 내려받습니다: ' 'The official Spotify download failed, so it is downloaded again from a mirror: ')+$_.Exception.Message)
+                Invoke-WebRequest -Uri $mirror -OutFile $download -UseBasicParsing -TimeoutSec 180
+            }
         }
         Test-SpotifyInstaller $download
         $extract=Join-Path $stage 'client'
