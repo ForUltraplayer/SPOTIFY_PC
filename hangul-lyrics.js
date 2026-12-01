@@ -31,7 +31,7 @@
             automatic_label: 'Use automatic pronunciation on this PC when there is no data',
             automatic_note: 'Automatic pronunciation runs on this PC without a paid API. Song-specific kanji readings and names can be wrong. It is off by default.',
             fast_label: 'Fast lyrics display: look up providers in order instead of waiting for character-level data',
-            save: 'Save settings',
+            autosave_note: 'The address is saved when you press Enter or leave the field. The two options below are saved as soon as you change them.',
             footer_note: 'Leave the address empty to search Haneum and Namu Wiki. Existing data is used when at least 85% of the Japanese lines are matched.',
             menu_settings: 'Hangul pronunciation data', menu_copy_title: 'Copy current song title',
             menu_update: 'Spotify-ex %1 · Check for updates', copy_title: 'Copy song title',
@@ -62,7 +62,7 @@
             automatic_label: '자료가 없으면 기기 내부 자동 발음 사용',
             automatic_note: '자동 발음은 유료 API 없이 PC에서 처리합니다. 노래 특유의 한자 읽기나 이름은 틀릴 수 있습니다. 기본값은 꺼짐입니다.',
             fast_label: '빠른 가사 표시: 글자 단위 자료를 기다리기보다 제공자 순서대로 조회',
-            save: '설정 저장',
+            autosave_note: '주소는 Enter를 누르거나 입력란을 벗어나면 저장됩니다. 아래 두 설정은 바꾸는 즉시 저장됩니다.',
             footer_note: '주소를 비우면 한음과 나무위키에서 찾습니다. 기존 자료는 일본어 줄의 85% 이상이 연결될 때 사용합니다.',
             menu_settings: '한글 발음 자료', menu_copy_title: '현재 곡 제목 복사',
             menu_update: 'Spotify-ex %1 · 업데이트 확인', copy_title: '곡 제목 복사',
@@ -498,8 +498,14 @@
     function Settings() {
         const React = Spicetify.React;
         const h = React.createElement;
-        const [url, setUrl] = React.useState(() => sourceUrls()[currentKey()] || '');
+        // The address belongs to the song the window opened for. If the song changes while the window is open,
+        // leaving the field must not write this address onto the next song.
+        const [key] = React.useState(currentKey);
+        const [url, setUrl] = React.useState(() => sourceUrls()[key] || '');
+        const typedUrl = React.useRef(url);
         const [message, setMessage] = React.useState(() => t('checking_connection'));
+        const [saveStatus, setSaveStatus] = React.useState('');
+        const [urlError, setUrlError] = React.useState('');
         const [source, setSource] = React.useState(currentResult);
         const lookup = lyricLookups.get(currentKey());
         const [automatic, setAutomatic] = React.useState(automaticEnabled);
@@ -515,28 +521,41 @@
             }).catch(error => { if (active) setMessage(error.message); });
             return () => { active = false; };
         }, []);
-        const save = async () => {
+        // Each setting is saved when it changes. The result goes on its own status line, because the
+        // connection check above can still be writing the first one.
+        const persist = write => {
+            try { write(); setSaveStatus(t('saved')); }
+            catch (error) { setSaveStatus(error.message); }
+        };
+        // Saves the address on Enter, on leaving the field and when the window closes (mounted = false, nothing
+        // is shown). An unchanged address does nothing, so Enter followed by leaving the field saves once.
+        const commitUrl = async (value, mounted = true) => {
+            const next = value.trim();
+            const urls = sourceUrls();
+            if (next === (urls[key] || '')) { if (mounted) setUrlError(''); return; }
+            let parsed = null;
+            try { parsed = next ? new URL(next) : null; } catch {}
+            if (next && !(parsed && parsed.protocol === 'https:' && !parsed.username && !parsed.password && (!parsed.port || parsed.port === '443') &&
+                (parsed.hostname === 'namu.wiki' || parsed.hostname.endsWith('.tistory.com') ||
+                    (parsed.hostname === 'haneum.site' && /^\/songs\/[^/]+$/.test(parsed.pathname))))) {
+                if (mounted) { setUrlError(t('invalid_source_url')); setSaveStatus(''); }
+                return;
+            }
+            if (!key) { if (mounted) { setUrlError(t('select_song_first')); setSaveStatus(''); } return; }
+            if (next) urls[key] = next; else delete urls[key];
             try {
-                if (url.trim()) {
-                    const parsed = new URL(url.trim());
-                    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443') ||
-                        !(parsed.hostname === 'namu.wiki' || parsed.hostname.endsWith('.tistory.com') ||
-                            (parsed.hostname === 'haneum.site' && /^\/songs\/[^/]+$/.test(parsed.pathname)))) {
-                        throw new Error(t('invalid_source_url'));
-                    }
-                }
-                const key = currentKey();
-                if (!key) throw new Error(t('select_song_first'));
-                const urls = sourceUrls();
-                if (url.trim()) urls[key] = url.trim(); else delete urls[key];
                 storage().set(PREFIX + 'sources', JSON.stringify(urls));
-                storage().set(PREFIX + 'automatic-fallback', String(automatic));
-                setFastLoading(fast);
+                if (mounted) setUrlError('');
+                // Only the address changes what the song's stored pronunciation was built from, so only it clears the
+                // song's cached row. The two checkboxes need no clearing: the cache filter drops automatic rows while
+                // automatic pronunciation is off and rows with gaps while it is on, and fast display only reorders providers.
                 const trackId = window.LyricsService?.getTranslationCacheId?.(key);
                 if (trackId) await window.LyricsService.clearTranslationCache(trackId);
-                setMessage(t('saved'));
-            } catch (error) { setMessage(error.message); }
+                if (mounted) setSaveStatus(t('saved'));
+            } catch (error) { if (mounted) setSaveStatus(error.message); }
         };
+        // Closing the window with Esc can unmount it without the field losing focus first.
+        React.useEffect(() => () => { void commitUrl(typedUrl.current, false); }, []);
         return h('div', { style: { display: 'grid', gap: '12px', lineHeight: '1.6', padding: '12px' } },
             h('strong', null, t('provider_name')),
             h('p', null, t('intro')),
@@ -548,17 +567,28 @@
             source?.generated_lines?.length > 0 && h('p', null, t('generated_lines', source.generated_lines.length)),
             h('p', null, t('cover_note')),
             h('label', null, t('source_url_label'),
-                h('input', { value: url, onChange: event => setUrl(event.target.value),
+                h('input', { value: url, onChange: event => { typedUrl.current = event.target.value; setUrl(event.target.value); },
+                    onKeyDown: event => { if (event.key === 'Enter') void commitUrl(event.target.value); },
+                    onBlur: event => { void commitUrl(event.target.value); },
                     placeholder: t('source_url_placeholder'),
-                    style: { width: '100%', color: 'inherit', background: '#242424', padding: '9px', border: '1px solid #777', borderRadius: '6px' } })),
+                    'aria-invalid': urlError ? 'true' : undefined, 'aria-describedby': urlError ? 'hangul-source-url-error' : undefined,
+                    style: { width: '100%', color: 'inherit', background: '#242424', padding: '9px', border: '1px solid ' + (urlError ? '#f15e6c' : '#777'), borderRadius: '6px' } })),
+            urlError && h('small', { id: 'hangul-source-url-error', role: 'alert', style: { color: '#f15e6c' } }, urlError),
+            h('small', null, t('autosave_note')),
             h('label', null,
-                h('input', { type: 'checkbox', checked: automatic, onChange: event => setAutomatic(event.target.checked) }),
+                h('input', { type: 'checkbox', checked: automatic, onChange: event => {
+                    const enabled = event.target.checked;
+                    persist(() => { storage().set(PREFIX + 'automatic-fallback', String(enabled)); setAutomatic(enabled); });
+                } }),
                 ' ' + t('automatic_label')),
             h('small', null, t('automatic_note')),
             h('label', null,
-                h('input', { type: 'checkbox', checked: fast, onChange: event => setFast(event.target.checked) }),
+                h('input', { type: 'checkbox', checked: fast, onChange: event => {
+                    const enabled = event.target.checked;
+                    persist(() => { setFastLoading(enabled); setFast(enabled); });
+                } }),
                 ' ' + t('fast_label')),
-            h('button', { onClick: save }, t('save')),
+            h('p', { role: 'status' }, saveStatus),
             h('small', null, t('footer_note')));
     }
 

@@ -845,3 +845,127 @@ test('a Korean Spotify shows the Hangul-lyrics menus, notifications and errors i
     h.context.Spicetify.Locale.getLocale = () => 'en-US';
     await assert.rejects(addon.translateLyrics({ ...params, lang: 'en' }), /only supports existing Hangul pronunciation for Japanese songs/);
 });
+
+// The settings window, rendered with the pinned React fixtures in tests/ui (npm ci --ignore-scripts --prefix tests/ui).
+let React, renderer;
+try {
+    const modules = process.env.IVLYRICS_REACT_MODULES || path.join(__dirname, 'tests/ui/node_modules');
+    React = require(require.resolve('react', { paths: [modules] }));
+    renderer = require(require.resolve('react-test-renderer', { paths: [modules] }));
+} catch {}
+global.IS_REACT_ACT_ENVIRONMENT = true;
+// Required runs (IVLYRICS_REQUIRE_UI_TESTS=1) fail instead of skipping when the fixtures are missing.
+const settingsOptions = { skip: (!React || !renderer) && process.env.IVLYRICS_REQUIRE_UI_TESTS !== '1'
+    ? 'React test dependencies are not installed; set IVLYRICS_REACT_MODULES.' : false };
+const SOURCES = 'ivLyrics:hangul-web:sources', AUTOMATIC = 'ivLyrics:hangul-web:automatic-fallback', FAST = 'ivLyrics:hangul-web:fast-loading';
+async function openSettings({ locale, track = 'spotify:track:test', stored = {} } = {}) {
+    assert.ok(React && renderer, 'Install locked fixtures with npm ci --ignore-scripts --prefix tests/ui.');
+    const h = loadExtension(null, null, { locale }).harness;
+    for (const [key, value] of Object.entries(stored)) h.values.set(key, value);
+    h.context.Spicetify.React = React;
+    h.context.Spicetify.Player.data = { item: track ? { uri: track } : null };
+    h.context.fetch = async () => ({ ok: true, status: 200, json: async () => ({ app: 'ivLyricsHangul' }) });
+    const cleared = [], manager = { typeFirst: true };
+    h.context.window.LyricsService.clearTranslationCache = async id => { cleared.push(id); return true; };
+    h.context.window.LyricsAddonManager = { isPreferLyricsTypeOverProviderOrderEnabled: () => manager.typeFirst,
+        setPreferLyricsTypeOverProviderOrderEnabled: value => { manager.typeFirst = value; } };
+    const Settings = h.context.window.HangulLyricsProvider.addon.getSettingsUI();
+    let root;
+    await renderer.act(async () => { root = renderer.create(React.createElement(Settings)); });
+    const field = () => root.root.find(n => n.type === 'input' && n.props.type !== 'checkbox');
+    const box = index => root.root.findAll(n => n.type === 'input' && n.props.type === 'checkbox')[index];
+    const act = fn => renderer.act(async () => { await fn(); });
+    return { h, cleared, manager, root, field, box,
+        type: value => act(() => field().props.onChange({ target: { value } })),
+        enter: () => act(() => field().props.onKeyDown({ key: 'Enter', target: { value: field().props.value } })),
+        leave: () => act(() => field().props.onBlur({ target: { value: field().props.value } })),
+        toggle: (index, checked) => act(() => box(index).props.onChange({ target: { checked } })),
+        sources: () => JSON.parse(h.values.get(SOURCES) || '{}'),
+        status: () => root.root.findAll(n => n.type === 'p' && n.props.role === 'status').at(-1).children.join(''),
+        alert: () => root.root.findAll(n => n.props.role === 'alert').map(n => n.children.join('')).join(''),
+        close: () => act(() => root.unmount()) };
+}
+const SAVED = "Saved. Reopen ivLyrics or reload the song's pronunciation.";
+test('settings checkboxes save as soon as they change and keep the song cache', settingsOptions, async () => {
+    const s = await openSettings();
+    assert.equal(s.root.root.findAllByType('button').length, 0, 'there is no separate save button');
+    assert.equal(s.status(), '');
+    await s.toggle(0, true);
+    assert.equal(s.h.values.get(AUTOMATIC), 'true'); assert.equal(s.box(0).props.checked, true); assert.equal(s.status(), SAVED);
+    await s.toggle(0, false);
+    assert.equal(s.h.values.get(AUTOMATIC), 'false');
+    assert.equal(s.box(1).props.checked, true, 'fast display is on by default');
+    await s.toggle(1, false);
+    assert.equal(s.h.values.get(FAST), 'false'); assert.equal(s.manager.typeFirst, true, 'the previous provider-order choice comes back');
+    await s.toggle(1, true);
+    assert.equal(s.h.values.get(FAST), 'true'); assert.equal(s.manager.typeFirst, false);
+    assert.deepEqual(s.cleared, [], 'the cache filter handles the automatic setting, so no checkbox clears the cached row');
+    assert.equal(s.h.values.has(SOURCES), false, 'a checkbox does not touch the addresses');
+});
+test('a valid address saves on Enter once, and leaving the field afterwards changes nothing', settingsOptions, async () => {
+    const s = await openSettings();
+    await s.type('  https://namu.wiki/w/test  ');
+    assert.equal(s.h.values.has(SOURCES), false, 'typing alone does not save');
+    await s.enter();
+    assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://namu.wiki/w/test' });
+    assert.deepEqual(s.cleared, ['test']); assert.equal(s.status(), SAVED); assert.equal(s.alert(), '');
+    await s.leave();
+    assert.deepEqual(s.cleared, ['test'], 'the unchanged address is not saved or cleared again');
+    await s.type('https://example.tistory.com/12'); await s.leave();
+    assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://example.tistory.com/12' }); assert.deepEqual(s.cleared, ['test', 'test']);
+});
+test('an invalid address is not saved and is marked beside the field while checkboxes still save', settingsOptions, async () => {
+    const s = await openSettings({ stored: { [SOURCES]: JSON.stringify({ 'spotify:track:test': 'https://haneum.site/songs/1' }) } });
+    assert.equal(s.field().props.value, 'https://haneum.site/songs/1');
+    for (const value of ['http://namu.wiki/w/test', 'not an address', 'https://haneum.site/other/1', 'https://user:pw@namu.wiki/w/x']) {
+        await s.type(value); await s.leave();
+        assert.equal(s.alert(), 'Enter an HTTPS lyrics address on Haneum, Namu Wiki or Tistory.', value);
+        assert.equal(s.field().props['aria-invalid'], 'true');
+        assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://haneum.site/songs/1' }, value);
+    }
+    assert.equal(s.field().props.value, 'https://user:pw@namu.wiki/w/x', 'the typed text stays for correction');
+    await s.toggle(0, true);
+    assert.equal(s.h.values.get(AUTOMATIC), 'true', 'an invalid address does not block the checkbox');
+    await s.type('http://namu.wiki/w/again'); await s.leave();
+    assert.equal(s.status(), '', 'a refused address does not leave the earlier "Saved" beside its error');
+    await s.type('https://haneum.site/songs/2'); await s.enter();
+    assert.equal(s.alert(), ''); assert.equal(s.field().props['aria-invalid'], undefined);
+    assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://haneum.site/songs/2' }); assert.deepEqual(s.cleared, ['test']);
+});
+test('emptying a saved address removes it, and an empty untouched field saves nothing', settingsOptions, async () => {
+    const empty = await openSettings();
+    await empty.leave(); await empty.enter();
+    assert.equal(empty.h.values.has(SOURCES), false); assert.deepEqual(empty.cleared, []); assert.equal(empty.status(), '');
+    const s = await openSettings({ stored: { [SOURCES]: JSON.stringify({ 'spotify:track:test': 'https://namu.wiki/w/a', 'spotify:track:other': 'https://namu.wiki/w/b' }) } });
+    await s.type('   '); await s.leave();
+    assert.deepEqual(s.sources(), { 'spotify:track:other': 'https://namu.wiki/w/b' }); assert.deepEqual(s.cleared, ['test']);
+});
+test('without a song only the address is refused, and the address stays with the song the window opened for', settingsOptions, async () => {
+    const none = await openSettings({ track: null });
+    await none.toggle(0, true); await none.toggle(1, false);
+    assert.equal(none.h.values.get(AUTOMATIC), 'true'); assert.equal(none.h.values.get(FAST), 'false');
+    await none.type('https://namu.wiki/w/test'); await none.enter();
+    assert.equal(none.alert(), 'Select a song first.'); assert.equal(none.h.values.has(SOURCES), false);
+    const s = await openSettings();
+    s.h.context.Spicetify.Player.data = { item: { uri: 'spotify:track:next' } };
+    await s.type('https://namu.wiki/w/test'); await s.leave();
+    assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://namu.wiki/w/test' }); assert.deepEqual(s.cleared, ['test']);
+});
+test('closing the window keeps a typed valid address and drops an invalid one', settingsOptions, async () => {
+    const s = await openSettings();
+    await s.type('https://namu.wiki/w/test'); await s.close();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(s.sources(), { 'spotify:track:test': 'https://namu.wiki/w/test' }); assert.deepEqual(s.cleared, ['test']);
+    const bad = await openSettings();
+    await bad.type('http://namu.wiki/w/test'); await bad.close();
+    assert.equal(bad.h.values.has(SOURCES), false);
+});
+test('the settings window explains automatic saving in Korean for a Korean Spotify', settingsOptions, async () => {
+    const s = await openSettings({ locale: 'ko-KR' });
+    const texts = s.root.root.findAllByType('small').map(n => n.children.join(''));
+    assert.ok(texts.includes('주소는 Enter를 누르거나 입력란을 벗어나면 저장됩니다. 아래 두 설정은 바꾸는 즉시 저장됩니다.'));
+    await s.toggle(0, true);
+    assert.equal(s.status(), '저장했습니다. ivLyrics를 다시 열거나 곡의 발음을 다시 불러와 주세요.');
+    await s.type('http://namu.wiki'); await s.leave();
+    assert.equal(s.alert(), '한음, 나무위키 또는 티스토리의 HTTPS 가사 주소를 입력해 주세요.');
+});
