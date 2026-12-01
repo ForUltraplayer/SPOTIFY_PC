@@ -1,5 +1,8 @@
 # @file test_auto_draft.py
 # @brief Check the automatic draft's candidate choice, version bump and release notes without network or Git.
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -77,6 +80,65 @@ class AutoDraftTest(unittest.TestCase):
         self.assertIn('- ivLyrics 7.0.19.\n\n**Install:** run `SpotifyHangul-0.7.12-Setup.exe`.', text)
         self.assertNotIn('old change', text)
         self.assertNotIn('0.7.11', text)
+
+    def outputs(self, call):
+        """The GitHub step outputs [call] writes."""
+        path = self.area / 'github-output'
+        path.write_text('', encoding='utf-8')
+        with patch.dict('os.environ', {'GITHUB_OUTPUT': str(path)}), redirect_stdout(io.StringIO()): call()
+        return path.read_text(encoding='utf-8')
+
+    def test_gate_stops_while_the_next_version_waits_as_a_draft(self):
+        major, minor, patch_ = map(int, self.old.split('.'))
+        tags = []
+        with patch.object(auto_draft, 'drafted', lambda tag: tags.append(tag) or True):
+            self.assertEqual('proceed=false\n', self.outputs(lambda: auto_draft.gate(False)))
+            self.assertEqual('proceed=true\n', self.outputs(lambda: auto_draft.gate(True)))
+        self.assertEqual([f'v{major}.{minor}.{patch_ + 1}'], tags, 'a dry run does not ask')
+        with patch.object(auto_draft, 'drafted', lambda tag: False):
+            self.assertEqual('proceed=true\n', self.outputs(lambda: auto_draft.gate(False)))
+
+    def test_build_without_a_candidate_hands_nothing_over(self):
+        with patch.object(auto_draft, 'check', lambda data: {'components': []}), patch.object(auto_draft, 'load', dict), \
+                patch.object(auto_draft, 'run', lambda *a: self.fail('nothing to build')):
+            self.assertEqual('draft=false\n', self.outputs(lambda: auto_draft.build(False)))
+
+    def handoff(self, version):
+        handoff = self.area / 'handoff'
+        handoff.mkdir()
+        for name in auto_draft.CHANGED: (handoff / name).write_text('handed '+name, encoding='utf-8')
+        (handoff / 'release.json').write_text(json.dumps({'version': version}), encoding='utf-8')
+        (handoff / ('SpotifyHangul-'+version+'-Setup.exe')).write_bytes(b'MZ')
+        (handoff / 'release-notes.md').write_text('notes', encoding='utf-8')
+        (handoff / 'meta.json').write_text(json.dumps({'version': version, 'message': 'Release '+version}), encoding='utf-8')
+        return patch.object(auto_draft, 'HANDOFF', handoff)
+
+    def test_publish_pushes_only_the_listed_files_of_the_next_version(self):
+        major, minor, patch_ = map(int, self.old.split('.'))
+        new = f'{major}.{minor}.{patch_ + 1}'
+        (self.area / 'components.json').write_text('{}', encoding='utf-8')
+        commands = []
+        with self.handoff(new), patch.object(auto_draft, 'drafted', lambda tag: False), \
+                patch.object(auto_draft, 'run', lambda *a: commands.append(a)), redirect_stdout(io.StringIO()):
+            auto_draft.publish()
+        self.assertEqual('handed bridge.py', self.read('bridge.py'))
+        self.assertEqual([('git', 'switch', '-c', 'auto/v'+new), ('git', 'add', *auto_draft.CHANGED)], commands[:2])
+        self.assertEqual(('git', 'push', '--force', 'origin', 'HEAD:refs/heads/auto/v'+new), commands[3])
+        self.assertEqual(('gh', 'release', 'create', 'v'+new), commands[4][:4])
+        self.assertIn('--draft', commands[4])
+
+    def test_publish_refuses_another_version_and_an_existing_draft(self):
+        commands = []
+        with self.handoff('99.0.0'), patch.object(auto_draft, 'drafted', lambda tag: False), \
+                patch.object(auto_draft, 'run', lambda *a: commands.append(a)):
+            with self.assertRaisesRegex(ValueError, 'is not'): auto_draft.publish()
+        shutil.rmtree(self.area / 'handoff')
+        major, minor, patch_ = map(int, self.old.split('.'))
+        with self.handoff(f'{major}.{minor}.{patch_ + 1}'), patch.object(auto_draft, 'drafted', lambda tag: True), \
+                patch.object(auto_draft, 'run', lambda *a: commands.append(a)), redirect_stdout(io.StringIO()):
+            auto_draft.publish()
+        self.assertEqual([], commands)
+        self.assertNotEqual('handed bridge.py', self.read('bridge.py'))
 
 
 if __name__ == '__main__':

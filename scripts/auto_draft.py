@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from dependencies import ROOT, load
@@ -14,6 +15,9 @@ from upstream_updates import check, stage, promote
 STAGEABLE = {'spicetify': 'Spicetify', 'ivlyrics': 'ivLyrics'}
 CANDIDATE = ROOT / 'work/candidate-components.json'
 REPORT = ROOT / 'work/compatibility-candidate.json'
+# What the read-only build job hands to the job that may push: these files, the installer, the notes and meta.json.
+HANDOFF = ROOT / 'work/draft-handoff'
+CHANGED = ('components.json', 'release.json', 'bridge.py', 'hangul-lyrics.js', 'README.md', 'README.en.md')
 REPO = os.environ.get('GITHUB_REPOSITORY', 'ForUltraplayer/SPOTIFY_PC')
 
 
@@ -79,22 +83,39 @@ def notes(old, new, rows, previous):
     return text+'\n### English\n\n'+english+('\n\n**Install:**'+install[2] if install[1] else '')+'\n'
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--dry-run', action='store_true', help='Build locally; push no branch and create no release')
-    args = parser.parse_args()
-    rows = candidates(check(load()))
-    if not rows and not args.dry_run:
-        print('No new stable Spicetify or ivLyrics release.'); return
-    # Without a candidate a dry run still bumps and builds, so the pipeline can be tried on the runner.
-    release = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))
-    old = release['version']
+def next_version():
+    """(current version, next patch version) from release.json."""
+    old = json.loads((ROOT / 'release.json').read_text(encoding='utf-8'))['version']
     major, minor, patch = map(int, old.split('.'))
-    new = f'{major}.{minor}.{patch + 1}'
-    tag, branch = 'v'+new, 'auto/v'+new
-    if not args.dry_run and tag in output('gh', 'api', 'repos/'+REPO+'/releases', '--paginate', '-q', '.[].tag_name').split():
-        # An unpublished draft waits for the owner; a newer upstream release joins after it is published or deleted.
-        print(tag+' already exists as a release or draft.'); return
+    return old, f'{major}.{minor}.{patch + 1}'
+
+
+def drafted(tag):
+    """Whether a release or draft has this tag. Drafts are listed only to a token that can push to the repository."""
+    return tag in output('gh', 'api', 'repos/'+REPO+'/releases', '--paginate', '-q', '.[].tag_name').split()
+
+
+def step_output(name, value):
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as file: file.write(name+'='+value+'\n')
+
+
+def gate(dry_run):
+    """Whether the build should run: not while this version already waits as a draft the owner has not published."""
+    tag = 'v'+next_version()[1]
+    proceed = dry_run or not drafted(tag)
+    # An unpublished draft waits for the owner; a newer upstream release joins after it is published or deleted.
+    if not proceed: print(tag+' already exists as a release or draft.')
+    step_output('proceed', 'true' if proceed else 'false')
+
+
+def build(dry_run):
+    """Stage, check and build with no write access; leave what publish() needs in HANDOFF."""
+    rows = candidates(check(load()))
+    if not rows and not dry_run:
+        print('No new stable Spicetify or ivLyrics release.'); step_output('draft', 'false'); return
+    # Without a candidate a dry run still bumps and builds, so the pipeline can be tried on the runner.
+    old, new = next_version()
     for component, upstream, version in rows:
         stage(component, upstream, CANDIDATE)
         run(sys.executable, 'scripts/check_compatibility.py', '--manifest', str(CANDIDATE), '--report', str(REPORT))
@@ -105,19 +126,53 @@ def main():
     run(sys.executable, 'scripts/prepare_release.py', '--output-dir', str(out))
     run(sys.executable, 'scripts/build_installer.py', '--output-dir', str(out), '--source-archive', str(out / ('SpotifyHangul-'+new+'-source-preview.zip')))
     setup = out / ('SpotifyHangul-'+new+'-Setup.exe')
-    previous = '' if args.dry_run else output('gh', 'api', 'repos/'+REPO+'/releases/latest', '-q', '.body')
+    previous = '' if dry_run else output('gh', 'api', 'repos/'+REPO+'/releases/latest', '-q', '.body')
     (out / 'release-notes.md').write_text(notes(old, new, rows, previous), encoding='utf-8')
-    if args.dry_run:
-        print('Dry run: '+str(setup)); return
+    if dry_run:
+        print('Dry run: '+str(setup)); step_output('draft', 'false'); return
+    if HANDOFF.exists(): shutil.rmtree(HANDOFF)
+    HANDOFF.mkdir(parents=True)
+    for name in CHANGED: shutil.copyfile(ROOT / name, HANDOFF / name)
+    shutil.copyfile(setup, HANDOFF / setup.name)
+    shutil.copyfile(out / 'release-notes.md', HANDOFF / 'release-notes.md')
+    (HANDOFF / 'meta.json').write_text(json.dumps({'version': new, 'message': 'Release '+new+': '+', '.join(STAGEABLE[c]+' '+v for c, t, v in rows)+' (automatic draft)'}), encoding='utf-8')
+    step_output('draft', 'true')
+
+
+def publish():
+    """Push the handed-over files as auto/v<version> and create the draft. Runs only git and gh: nothing from upstream."""
+    meta = json.loads((HANDOFF / 'meta.json').read_text(encoding='utf-8'))
+    # The version comes from this checkout, so the build job cannot choose another tag or branch.
+    new = next_version()[1]
+    handed = json.loads((HANDOFF / 'release.json').read_text(encoding='utf-8'))['version']
+    if meta['version'] != new or handed != new: raise ValueError('Handed-over version '+meta['version']+'/'+handed+' is not '+new)
+    tag, branch = 'v'+new, 'auto/v'+new
+    setup = HANDOFF / ('SpotifyHangul-'+new+'-Setup.exe')
+    if not setup.is_file(): raise ValueError('Handed-over installer missing: '+setup.name)
+    # Checked again here: a draft may have appeared while the build ran.
+    if drafted(tag):
+        print(tag+' already exists as a release or draft.'); return
+    for name in CHANGED: shutil.copyfile(HANDOFF / name, ROOT / name)
     bot = ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com']
     run('git', 'switch', '-c', branch)
-    run('git', 'add', 'components.json', 'release.json', 'bridge.py', 'hangul-lyrics.js', 'README.md', 'README.en.md')
-    run('git', *bot, 'commit', '-m', 'Release '+new+': '+', '.join(STAGEABLE[c]+' '+v for c, t, v in rows)+' (automatic draft)')
+    run('git', 'add', *CHANGED)
+    run('git', *bot, 'commit', '-m', meta['message'])
     # The branch is this job's own; a draft deleted earlier may have left one behind.
     run('git', 'push', '--force', 'origin', 'HEAD:refs/heads/'+branch)
     run('gh', 'release', 'create', tag, '--repo', REPO, '--draft', '--target', branch, '--title', tag,
-        '--notes-file', str(out / 'release-notes.md'), str(setup))
+        '--notes-file', str(HANDOFF / 'release-notes.md'), str(setup))
     print('Draft '+tag+' created from '+branch)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    # gate and publish need a token that can push; build runs upstream code and gets a read-only one.
+    parser.add_argument('action', choices=('gate', 'build', 'publish'))
+    parser.add_argument('--dry-run', action='store_true', help='Build locally; push no branch and create no release')
+    args = parser.parse_args()
+    if args.action == 'gate': gate(args.dry_run)
+    elif args.action == 'build': build(args.dry_run)
+    else: publish()
 
 
 if __name__ == '__main__':

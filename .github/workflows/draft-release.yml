@@ -10,20 +10,50 @@ on:
         description: Build only; push no branch and create no draft
         type: boolean
         default: false
+# The build runs upstream code (spicetify.exe, ivLyrics scripts) with a read-only token; only the jobs that run
+# nothing but this repository's scripts, git and gh get contents: write.
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: draft-release
   cancel-in-progress: false
 jobs:
-  draft:
+  gate:
+    # Draft releases are listed only to a token that can push, so this check needs contents: write.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Skip while the next version waits as a draft
+        id: gate
+        run: python scripts/auto_draft.py gate $(if ('${{ inputs.dry_run }}' -eq 'true') { '--dry-run' })
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      draft: ${{ steps.build.outputs.draft }}
     env:
       IVLYRICS_REQUIRE_UI_TESTS: '1'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -34,8 +64,9 @@ jobs:
       - name: Install locked UI test fixtures
         run: npm ci --ignore-scripts --prefix tests/ui
       - run: python scripts/fetch_distribution_inputs.py
-      - name: Stage, check, build and draft
-        run: python scripts/auto_draft.py $(if ('${{ inputs.dry_run }}' -eq 'true') { '--dry-run' })
+      - name: Stage, check and build
+        id: build
+        run: python scripts/auto_draft.py build $(if ('${{ inputs.dry_run }}' -eq 'true') { '--dry-run' })
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -44,3 +75,31 @@ jobs:
             work/upstream-status.json
             work/compatibility*.json
             work/release-candidates/*/release-notes.md
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outputs.draft == 'true'
+        with:
+          name: draft-handoff
+          path: work/draft-handoff/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    if: needs.build.outputs.draft == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The same commit as the build (github.sha); the credentials stay for the branch push.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: draft-handoff
+          path: work/draft-handoff
+      - name: Push the branch and create the draft
+        run: python scripts/auto_draft.py publish

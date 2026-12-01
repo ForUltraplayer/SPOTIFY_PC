@@ -22,9 +22,11 @@ ivLyrics 후보는 구성 요소 이름을 ivlyrics로 지정한다. 이미 선�
 
 SpotX는 릴리스 태그보다 최신 기본 브랜치 커밋을 확인한다. 새 커밋은 어댑터 추출 경계와 허용 동작을 검토한 뒤 원본 파일과 목록을 함께 변경하고 build_spotx_adapter.py로 재생성한다. Spotify는 공식 주소의 파일 크기 변경을 감지한다. 같은 크기라고 같은 버전이나 해시로 확정하지 않는다. 새 Spotify를 채택할 때는 유효한 배포 서명, 전체 SHA-256, SpotX와 Spicetify 적용을 확인한 뒤 목록을 수정한다. 두 구성 요소는 자동 후보 반영 대상에서 제외한다.
 
+원본 확인은 원본 버전이 선택 버전보다 높을 때만 `candidate`로 표시하고, 낮으면 `not-newer`로 표시한다. `release_line`(Node의 `24-lts`), `hold_from`, `max_version`이 있는 항목은 GitHub의 latest 대신 최근 릴리스 100개에서 접미사 없는 정식 태그(vX.Y.Z)만 골라 비교한다. Node는 v27 alpha 태그를 정식 릴리스로 표시해 latest가 alpha를 가리킨 적이 있다(이슈 #3, #9, #15). 보류나 상한 아래의 새 패치는 더 새로운 릴리스가 있어도 `candidate`로 잡는다. 접미사가 붙은 버전(`jdk-21.0.13.1+2`, `2.3.0-hangul.3`)도 비교하며, 비교할 수 없는 버전은 그 구성 요소만 `unavailable`로 표시한다.
+
 ## GitHub 검사
 
-.github/workflows/dependencies.yml은 매일 UTC 02:27에 원본 상태를 확인하고 현재 구성의 호환성 검사를 실행한다. main 변경과 PR에서도 검사하며 수동 실행에서 Spicetify 또는 ivLyrics의 정확한 태그를 후보로 지정할 수 있다. 결과와 후보 목록은 component-inspection 아티팩트와 작업 요약에 남는다. 조회 실패는 최신 상태로 처리하지 않고 실패로 보고한다. 이 워크플로는 저장소 내용과 실행 중인 사용자 앱을 바꾸지 않는다. 초안 릴리스는 아래 자동 초안 워크플로가 따로 만든다.
+.github/workflows/dependencies.yml은 매일 UTC 02:27에 원본 상태를 확인하고 현재 구성의 호환성 검사를 실행한다. main 변경과 PR에서도 검사하며 수동 실행에서 Spicetify 또는 ivLyrics의 정확한 태그를 후보로 지정할 수 있다. 결과와 후보 목록은 component-inspection 아티팩트와 작업 요약에 남는다. 조회 실패는 최신 상태로 처리하지 않고 실패로 보고한다. 한 구성 요소의 조회나 이슈 등록이 실패해도 나머지 이슈 등록과 호환성 검사는 계속 실행하고, 작업은 마지막 단계에서 실패로 끝난다. 이 워크플로는 저장소 내용과 실행 중인 사용자 앱을 바꾸지 않는다. 초안 릴리스는 아래 자동 초안 워크플로가 따로 만든다.
 
 예약 실행과 수동 실행에서는 scripts/report_upstream.py가 바뀐 구성 요소마다 `upstream` 라벨의 이슈를 연다. 본문에는 현재와 새 버전, 원본과 비교 주소, 커밋 수와 바뀐 파일 수, 원본 릴리스 노트(6000 자까지), 최신 커밋 제목 60 개와 바뀐 파일 100 개, 반영 방식(Spicetify와 ivLyrics는 자동 초안, 나머지는 요청 시 직접 반영)을 적는다. 원본 글은 코드 블록에 넣어 원본의 `@이름`이 다른 사람에게 알림을 보내거나 `#번호`가 이 저장소의 이슈로 연결되지 않게 한다. 구성 요소마다 열린 이슈는 하나만 둔다. 더 새로운 버전이 나오면 열린 이슈의 제목과 본문을 바꾸고 댓글을 달아 알림이 가게 한다. 같은 버전의 이슈가 이미 있으면 닫혀 있어도 다시 만들지 않으므로, 확인한 이슈는 닫으면 된다. 저장소 소유자는 기본적으로 저장소의 이슈와 댓글 알림을 받는다.
 
@@ -38,7 +40,7 @@ SpotX는 릴리스 태그보다 최신 기본 브랜치 커밋을 확인한다. 
 
 같은 태그의 릴리스나 초안이 이미 있으면 아무것도 하지 않는다. 그래서 공개하지 않은 초안이 있는 동안 나온 더 새로운 원본 릴리스는 그 초안을 공개하거나 지운 다음 날 반영된다. 원본 코드가 바뀌어 ivLyrics 패치 위치를 찾지 못하거나 검사가 실패하면 작업이 실패로 끝나고 초안은 만들지 않는다. GitHub는 예약 워크플로의 실패를 그 cron 설정을 마지막으로 바꾼 계정에 알린다. SpotX, Node, Spotify는 stage 단계가 없어 자동 초안 대상이 아니며 지금처럼 직접 반영한다.
 
-이 작업은 저장소 쓰기 권한(contents: write)을 쓰며 GitHub의 일시적인 Windows 실행기에서 최대 60 분 동안 실행한다. 설치 시험과 실제 재생 확인은 실행기에서 하지 않는다. Actions의 수동 실행에서 dry_run을 켜면 빌드까지만 하고 브랜치와 초안을 만들지 않는다. 원본 후보가 없어도 현재 구성으로 버전을 올려 빌드하므로 실행기에서 빌드 경로를 시험할 수 있다. 중지하려면 Automatic draft release 워크플로를 비활성화한다.
+작업은 세 job으로 나뉜다. gate job(contents: write)은 다음 버전의 초안이 이미 있는지만 확인한다. 초안 목록은 쓰기 권한이 있는 토큰에만 보이기 때문이다. build job은 원본 코드(spicetify.exe, ivLyrics 스크립트)를 실행하므로 읽기 권한(contents: read)과 `persist-credentials: false`로 실행하고, 바뀐 파일 6개와 설치본, 릴리스 본문을 draft-handoff 아티팩트(7일 보관)로 넘긴다. publish job(contents: write)은 그 6개 파일만 복사해 브랜치를 올리고 초안을 만든다. 이 job은 원본 코드를 실행하지 않고, 버전은 자기 checkout의 release.json에서 정하며, 초안 존재 여부를 다시 확인한다. build job은 GitHub의 일시적인 Windows 실행기에서 최대 60 분 동안 실행한다. 설치 시험과 실제 재생 확인은 실행기에서 하지 않는다. Actions의 수동 실행에서 dry_run을 켜면 빌드까지만 하고 브랜치와 초안을 만들지 않는다. 원본 후보가 없어도 현재 구성으로 버전을 올려 빌드하므로 실행기에서 빌드 경로를 시험할 수 있다. 중지하려면 Automatic draft release 워크플로를 비활성화한다.
 
 ## ivLyrics 교체와 복원
 
@@ -68,7 +70,7 @@ ivLyrics 7.2.0부터 소스가 `src/` 트리로 옮겨지고 esbuild 빌드(`ind
 | 위치 | 동작 |
 | --- | --- |
 | components.json | ivlyrics `hold_from` 7.2.0, `hold_reason` |
-| `upstream_updates.py check` | 최신 버전이 `hold_from` 이상이면 `held`로 표시, 자동 초안 후보에서 제외 |
+| `upstream_updates.py check` | `hold_from` 미만 새 버전은 `candidate`, 없고 최신이 `hold_from` 이상이면 `held`(자동 초안 제외) |
 | `upstream_updates.py stage` | `hold_from` 이상 태그를 네트워크 접근 전에 거부 |
 | `auto_draft.py` | `candidate`만 처리하므로 Spicetify 등 다른 후보는 그대로 진행, 후보가 없으면 실패 없이 종료 |
 | `report_upstream.py` | 버전 없는 제목(「반영 보류: ivLyrics 7.2.0 이후 버전은 이식 전까지 자동 반영 안 함」)의 이슈를 한 번만 생성 |
