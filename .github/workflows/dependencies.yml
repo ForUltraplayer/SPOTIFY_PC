@@ -38,11 +38,16 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Install locked UI test fixtures
         run: npm ci --ignore-scripts --prefix tests/ui
+      # One failed lookup or issue must not skip the reports and checks below; the last step fails the job instead.
       - name: Detect original project updates
+        id: detect
+        continue-on-error: true
         run: python scripts/upstream_updates.py check
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Report original project changes as issues
+        id: report
+        continue-on-error: true
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python scripts/report_upstream.py
         env:
@@ -70,3 +75,8 @@ jobs:
             work/upstream-status.json
             work/compatibility*.json
             work/candidate-components.json
+      - name: Fail when detection or issue reporting failed
+        if: steps.detect.outcome == 'failure' || steps.report.outcome == 'failure'
+        run: |
+          echo "::error::Upstream detection or issue reporting failed; see the steps above."
+          exit 1

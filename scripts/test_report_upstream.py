@@ -1,7 +1,10 @@
 # @file test_report_upstream.py
 # @brief Check upstream change issues: safe quoting of upstream text, report contents and one open issue per component.
+from contextlib import redirect_stdout
+import io
 import json
 import unittest
+from unittest.mock import patch
 import report_upstream
 
 
@@ -76,6 +79,21 @@ class ReportUpstreamTest(unittest.TestCase):
         for part in ('8.0.2', '7.1.17', 'esbuild-built src/ tree', 'hold_from'): self.assertIn(part, text)
         # A later release gives the same title, so publish() reports it as known instead of opening another issue.
         self.assertEqual(title, report_upstream.report(dict(row, latest='8.1.0'), {'version': '7.1.17'})[1])
+
+    def test_one_failed_report_does_not_stop_the_others(self):
+        rows = [{'component': 'spotx', 'status': 'candidate'}, {'component': 'node', 'status': 'candidate'}]
+        published = []
+        def report(row, item):
+            if row['component'] == 'spotx': raise OSError('compare failed')
+            return 'p ', 'title '+row['component'], 'text'
+        with patch.object(report_upstream, 'load', return_value={'components': {'spotx': {}, 'node': {}}}), \
+                patch.object(report_upstream, 'check', return_value={'components': rows}), \
+                patch.object(report_upstream, 'gh'), patch.object(report_upstream, 'report', report), \
+                patch.object(report_upstream, 'publish', lambda *args: published.append(args[1]) or 'created'), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as stop: report_upstream.main()
+        self.assertEqual(1, stop.exception.code)
+        self.assertEqual(['title node'], published)
 
 
 if __name__ == '__main__':

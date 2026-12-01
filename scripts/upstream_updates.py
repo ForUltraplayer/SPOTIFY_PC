@@ -24,6 +24,28 @@ def api(path):
         return json.load(response)
 
 
+# A release tag without a suffix; GitHub's prerelease flag alone is not enough (Node marked v27 alphas as releases).
+STABLE_TAG = re.compile(r'v?\d+\.\d+\.\d+')
+VERSION = re.compile(r'(?:[A-Za-z]+-?)?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?')
+
+
+def version_key(version):
+    """Sort key of a release version ("2.46.7", "2026.11.23", "jdk-21.0.13.1+2", "2.3.0-hangul.3"): the numbers, then a
+    suffix below the plain release (as SemVer orders pre-releases), then the build number. ValueError for any other shape."""
+    match = VERSION.fullmatch(version)
+    if not match: raise ValueError('Unrecognised version: '+version)
+    numbers, suffix, build = match.groups()
+    identifiers = lambda text: tuple((0, int(p), '') if p.isdigit() else (1, 0, p) for p in text.split('.'))
+    whole = tuple(map(int, numbers.split('.')))
+    while len(whole) > 1 and whole[-1] == 0: whole = whole[:-1]
+    return whole, (1,) if suffix is None else (0, identifiers(suffix)), identifiers(build) if build else ()
+
+
+def compare(latest, current):
+    latest, current = version_key(latest), version_key(current)
+    return 'candidate' if latest > current else 'current' if latest == current else 'not-newer'
+
+
 def check(data, get=api, head=None):
     results = []
     for name, item in data['components'].items():
@@ -34,18 +56,36 @@ def check(data, get=api, head=None):
             if item.get('track') == 'commit':
                 latest = get(repo+'/commits?per_page=1')[0]
                 version = latest['sha']
-                url = 'https://github.com/'+repo+'/commit/'+version
-            else:
+                result = {'component': name, 'current': current, 'latest': version,
+                          'status': 'current' if current == version else 'candidate', 'url': 'https://github.com/'+repo+'/commit/'+version}
+            elif not {'release_line', 'hold_from', 'max_version'} & item.keys():
                 latest = get(repo+'/releases/latest')
                 version = latest['tag_name'].removeprefix('v')
-                url = latest['html_url']
-            result = {'component': name, 'current': current, 'latest': version,
-                      'status': 'current' if current == version else 'candidate', 'url': url}
-            if item.get('track') != 'commit' and 'max_version' in item and tuple(map(int, version.split('.'))) > tuple(map(int, item['max_version'].split('.'))):
-                result.update(status='license-blocked', max_version=item['max_version'], reason=item.get('max_version_reason', ''))
-            elif item.get('track') != 'commit' and 'hold_from' in item and tuple(map(int, version.split('.'))) >= tuple(map(int, item['hold_from'].split('.'))):
-                # Not a licence limit: a release that needs porting stays out of automatic drafts until the hold moves.
-                result.update(status='held', hold_from=item['hold_from'], reason=item.get('hold_reason', ''))
+                result = {'component': name, 'current': current, 'latest': version, 'status': compare(version, current), 'url': latest['html_url']}
+            else:
+                # "latest" ignores a release line and a hold, so these choose among the listed stable tags.
+                major = None
+                if 'release_line' in item:
+                    line = re.fullmatch(r'(\d+)(?:-lts)?', item['release_line'])
+                    if not line: raise ValueError('Unknown release line: '+item['release_line'])
+                    major = int(line.group(1))
+                stable = [(r['tag_name'].removeprefix('v'), r['html_url']) for r in get(repo+'/releases?per_page=100')
+                          if not r['draft'] and not r['prerelease'] and STABLE_TAG.fullmatch(r['tag_name'])
+                          and (major is None or int(r['tag_name'].removeprefix('v').split('.')[0]) == major)]
+                if not stable: raise LookupError('No stable release on the selected line')
+                key = lambda release: version_key(release[0])
+                under_limit = lambda version: ('max_version' not in item or version_key(version) <= version_key(item['max_version'])) \
+                    and ('hold_from' not in item or version_key(version) < version_key(item['hold_from']))
+                newest = max(stable, key=key)
+                # A patch below the limit is still a candidate while a newer release waits behind it.
+                best = max((r for r in stable if under_limit(r[0])), key=key, default=None)
+                version, url = best if best and compare(best[0], current) == 'candidate' else newest
+                result = {'component': name, 'current': current, 'latest': version, 'status': compare(version, current), 'url': url}
+                if 'max_version' in item and version_key(version) > version_key(item['max_version']):
+                    result.update(status='license-blocked', max_version=item['max_version'], reason=item.get('max_version_reason', ''))
+                elif 'hold_from' in item and version_key(version) >= version_key(item['hold_from']):
+                    # Not a licence limit: a release that needs porting stays out of automatic drafts until the hold moves.
+                    result.update(status='held', hold_from=item['hold_from'], reason=item.get('hold_reason', ''))
             if item.get('watch_prereleases'):
                 beta = next((r for r in get(repo+'/releases?per_page=20') if r['prerelease'] and not r['draft']), None)
                 if beta: result['beta'] = {'tag': beta['tag_name'], 'url': beta['html_url']}

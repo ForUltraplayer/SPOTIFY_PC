@@ -99,9 +99,16 @@ def main():
     data = load()
     rows = [row for row in check(data)['components'] if row['status'] in ('candidate', 'license-blocked', 'held') and row['component'] in NAMES]
     if rows: gh('label', 'create', LABEL, '--repo', REPO, '--color', '0E8A16', '--description', '원본 구성 요소 변경 알림', '--force')
+    failed = []
     for row in rows:
-        prefix, title, text = report(row, data['components'][row['component']])
-        print(title+': '+publish(prefix, title, text))
+        # One component's API or gh failure must not hold back the other components' issues.
+        try:
+            prefix, title, text = report(row, data['components'][row['component']])
+            print(title+': '+publish(prefix, title, text))
+        except Exception as error:
+            failed.append(row['component'])
+            print(row['component']+': not reported ('+type(error).__name__+': '+str(error)+')')
+    if failed: raise SystemExit(1)
 
 
 if __name__ == '__main__':
