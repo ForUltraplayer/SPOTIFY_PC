@@ -59,15 +59,15 @@
       "delivery": "embedded-python-module"
     },
     "node": {
-      "version": "24.22.3",
+      "version": "24.23.0",
       "repository": "nodejs/node",
       "track": "release",
       "release_line": "24-lts",
-      "artifact": "node-v24.22.3-win-x64.zip",
-      "source_artifact": "node-v24.22.3.tar.xz",
+      "artifact": "node-v24.23.0-win-x64.zip",
+      "source_artifact": "node-v24.23.0.tar.xz",
       "license": "MIT with bundled third-party notices",
-      "binary_member": "node-v24.22.3-win-x64/node.exe",
-      "license_member": "node-v24.22.3-win-x64/LICENSE"
+      "binary_member": "node-v24.23.0-win-x64/node.exe",
+      "license_member": "node-v24.23.0-win-x64/LICENSE"
     },
     "java": {
       "version": "jdk-21.0.13.1+2",
@@ -202,15 +202,15 @@
       "sha256": "d5fa1639f63b5c4af8d932495f60689d5370f1a095782c944f7f62a303eb104e",
       "bytes": 96571
     },
-    "node-v24.22.3-win-x64.zip": {
-      "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip",
-      "sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
-      "bytes": 37762649
+    "node-v24.23.0-win-x64.zip": {
+      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip",
+      "sha256": "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772",
+      "bytes": 37837704
     },
-    "node-v24.22.3.tar.xz": {
-      "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3.tar.xz",
-      "sha256": "48ca3aa8a9b02133356922ef4fc80200e00598c80a4ef446f7c39a459222593d",
-      "bytes": 56764640
+    "node-v24.23.0.tar.xz": {
+      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0.tar.xz",
+      "sha256": "762120ef4b869f99a4225f6b5c469a6f62e103569b4888ae0f56da82e14b404e",
+      "bytes": 58003852
     },
     "OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip": {
       "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
