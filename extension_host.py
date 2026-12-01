@@ -476,6 +476,10 @@ class ExtensionHost:
             url = entry['url'] if entry and not dash and part is None else ''
         if not url.startswith(('https://', 'http://')):
             raise LookupError('media-unknown')
+        # The first request gets the same host rule as a redirect: never an address on this computer or network.
+        host = urllib.parse.urlsplit(url).hostname
+        if not host or not self.check_host(host):
+            raise LookupError('media-refused')
         # Accept-Encoding is left out: the relay passes the body on as it comes and does not pass Content-Encoding.
         headers = {k: v for k, v in entry['headers'].items() if k.lower() not in ('host', 'range', 'connection', 'accept-encoding')}
         opener = urllib.request.build_opener(MediaRedirects(headers, self.check_host))

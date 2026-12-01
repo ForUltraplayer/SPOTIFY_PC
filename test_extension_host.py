@@ -279,6 +279,16 @@ class ExtensionHostTest(unittest.TestCase):
                 self.assertEqual(403, response.code)
             with self.assertRaises(LookupError):
                 self.host.open_media('unknown')
+            # The first address of a plain stream is held to the same host rule as a redirect (the test host allows
+            # only 127.0.0.1 and localhost), and a refused one is not requested at all.
+            for address in (f'http://10.0.0.1:{server.server_port}/a.flac', 'http:///a.flac'):
+                with self.subTest(address), self.assertRaisesRegex(LookupError, 'media-refused'):
+                    self.host.open_media(self.host.register({'url': address, 'headers': {}}))
+            Source.paths.clear()
+            loopback = self.host.register({'url': f'http://127.0.0.1:{server.server_port}/a.flac', 'headers': {'X-Key': 'secret'}})
+            with mock.patch.object(self.host, 'check_host', lambda host: False), self.assertRaisesRegex(LookupError, 'media-refused'):
+                self.host.open_media(loopback)
+            self.assertEqual([], Source.paths)
             here = f'http://127.0.0.1:{server.server_port}'
             moved = lambda to: self.host.register({'url': here + '/to/' + urllib.parse.quote(to, safe=''), 'headers': {'X-Key': 'secret'}})
             # The same host keeps the extension's headers; another host does not get them.
