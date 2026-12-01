@@ -74,7 +74,7 @@ def prepare_release(output_dir=None):
     version = release['version']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError('Invalid release version')
-    if release['channel'] not in ('source-preview', 'installer-beta'):
+    if release['channel'] not in ('source-preview', 'installer-beta', 'installer'):
         raise ValueError('Unsupported release channel')
     frontend = (ROOT / 'hangul-lyrics.js').read_text(encoding='utf-8-sig')
     helper = (ROOT / 'bridge.py').read_text(encoding='utf-8-sig')

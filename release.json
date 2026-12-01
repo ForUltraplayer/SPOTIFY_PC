@@ -1,10 +1,10 @@
 {
   "name": "SpotifyHangul",
-  "version": "0.9.10",
-  "helper_version": "0.9.10",
-  "channel": "installer-beta",
+  "version": "1.0.0",
+  "helper_version": "1.0.0",
+  "channel": "installer",
   "tested_platform": "Windows 11 x64",
-  "tested_python": "3.13.9",
-  "public_release_ready": false,
+  "tested_python": "3.13.17",
+  "public_release_ready": true,
   "components": "components.json"
 }
