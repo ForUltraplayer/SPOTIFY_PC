@@ -252,7 +252,7 @@ class ToolchainPackagingTests(unittest.TestCase):
         self.cache = Path(self.area.name) / 'cache'
         self.cache.mkdir(); self.root.mkdir()
         self.manifest = {'components': {}, 'artifacts': {}}
-        for name, version in (('yt_dlp', '2026.10.26'), ('yt_dlp_ejs', '0.8.0'), ('node', '24.22.1')):
+        for name, version in (('yt_dlp', '2026.12.06'), ('yt_dlp_ejs', '0.9.0'), ('node', '24.24.0')):
             component = {'version': version, 'artifact': name + '.zip', 'source_artifact': name + '.tar.gz'}
             self.manifest['components'][name] = component
             source = self.cache / component['source_artifact']
@@ -271,7 +271,7 @@ class ToolchainPackagingTests(unittest.TestCase):
                 else: archive.writestr('yt_dlp/__init__.py', b'')
             for path in (source, artifact): self.register(path)
         node = self.manifest['components']['node']; node['binary_member'] = 'node.exe'; node['license_member'] = 'LICENSE'
-        self.manifest['components']['yt_dlp']['required_ejs_version'] = '0.8.0'
+        self.manifest['components']['yt_dlp']['required_ejs_version'] = '0.9.0'
         for name in ('yt_dlp', 'yt_dlp_ejs'):
             module = self.root / 'vendor' / name / '__init__.py'
             module.parent.mkdir(parents=True); module.write_bytes(b'')
@@ -286,7 +286,7 @@ class ToolchainPackagingTests(unittest.TestCase):
     def test_verified_inputs_generate_notices_and_explicit_no_path_fallback_receipt(self):
         result = prepare_youtube_tools(self.root, self.cache, self.manifest)
         self.assertFalse(result['remote_components']); self.assertFalse(result['system_path_fallback'])
-        self.assertEqual(result['versions']['yt_dlp_ejs'], '0.8.0')
+        self.assertEqual(result['versions']['yt_dlp_ejs'], '0.9.0')
         self.assertIn(b'Name: meriyah', (self.root / 'licenses/YouTube-EJS-BUNDLED-LICENSES.txt').read_bytes())
         self.assertEqual(json.loads((self.root / 'tools/youtube-toolchain.json').read_text())['engine'], 'embedded-python-module')
 
