@@ -21,7 +21,11 @@
             update_check_failed: "Couldn't start the update check. Start it again from the Spotify-ex shortcut.",
             checking_connection: 'Checking the connection.', connected: 'Existing Hangul pronunciation data is available.',
             invalid_source_url: 'Enter an HTTPS lyrics address on Haneum, Namu Wiki or Tistory.', select_song_first: 'Select a song first.',
+            invalid_source_url_discarded: 'The address was not saved because it is not a valid HTTPS Haneum, Namu Wiki or Tistory link.',
             saved: "Saved. Reopen ivLyrics or reload the song's pronunciation.",
+            saved_reloaded: 'Saved and reloaded the current lyrics.',
+            reload_now: 'Reload now', reloaded_now: 'Reloaded the current lyrics.',
+            reload_unavailable: 'Open ivLyrics to load the updated lyrics.',
             intro: 'Gets existing Hangul pronunciation from Haneum and Namu Wiki by matching the original Japanese. For Tistory you can give the page address.',
             lyrics_server_error: 'The original lyrics server limited requests or had a temporary error. Try again in a moment.',
             latest_source: 'Latest source: ', lyrics_page: 'Lyrics page', line_count: ' (%1/%2 lines)',
@@ -52,7 +56,11 @@
             update_check_failed: '업데이트 확인을 시작하지 못했습니다. “Spotify-ex” 바로가기로 다시 실행해 주세요.',
             checking_connection: '연결 상태를 확인하고 있습니다.', connected: '기존 한글 발음 자료를 사용할 수 있습니다.',
             invalid_source_url: '한음, 나무위키 또는 티스토리의 HTTPS 가사 주소를 입력해 주세요.', select_song_first: '먼저 곡을 선택해 주세요.',
+            invalid_source_url_discarded: '유효한 한음·나무위키·티스토리 HTTPS 주소가 아니어서 저장하지 않고 닫았습니다.',
             saved: '저장했습니다. ivLyrics를 다시 열거나 곡의 발음을 다시 불러와 주세요.',
+            saved_reloaded: '저장했습니다. 현재 가사를 다시 불러왔습니다.',
+            reload_now: '지금 다시 불러오기', reloaded_now: '현재 가사를 다시 불러왔습니다.',
+            reload_unavailable: 'ivLyrics 화면을 열면 바뀐 설정으로 다시 불러옵니다.',
             intro: '한음과 나무위키에서 일본어 원문을 대조해 기존 한글 발음을 가져옵니다. 티스토리는 자료 주소를 지정할 수 있습니다.',
             lyrics_server_error: '원문 가사 서버의 요청 제한 또는 일시 오류가 있었습니다. 잠시 뒤 다시 조회해 주세요.',
             latest_source: '최근 출처: ', lyrics_page: '가사 문서', line_count: ' (%1/%2 줄)',
@@ -507,9 +515,13 @@
         const [saveStatus, setSaveStatus] = React.useState('');
         const [urlError, setUrlError] = React.useState('');
         const [source, setSource] = React.useState(currentResult);
-        const lookup = lyricLookups.get(currentKey());
+        const lookup = lyricLookups.get(key);
         const [automatic, setAutomatic] = React.useState(automaticEnabled);
         const [fast, setFast] = React.useState(() => storage().get(PREFIX + 'fast-loading') !== 'false');
+        const reloadCurrentLyrics = () => {
+            if (typeof window.reloadLyrics !== 'function') return false;
+            try { window.reloadLyrics(); return true; } catch { return false; }
+        };
         React.useEffect(() => {
             let active = true;
             request('/health').then(health => {
@@ -524,11 +536,13 @@
         // Each setting is saved when it changes. The result goes on its own status line, because the
         // connection check above can still be writing the first one.
         const persist = write => {
-            try { write(); setSaveStatus(t('saved')); }
-            catch (error) { setSaveStatus(error.message); }
+            try {
+                write();
+                setSaveStatus(reloadCurrentLyrics() ? t('saved_reloaded') : t('saved'));
+            } catch (error) { setSaveStatus(error.message); }
         };
-        // Saves the address on Enter, on leaving the field and when the window closes (mounted = false, nothing
-        // is shown). An unchanged address does nothing, so Enter followed by leaving the field saves once.
+        // Saves the address on Enter, on leaving the field and when the window closes (mounted = false, warns via
+        // toast if discarded). An unchanged address does nothing, so Enter followed by leaving the field saves once.
         const commitUrl = async (value, mounted = true) => {
             const next = value.trim();
             const urls = sourceUrls();
@@ -539,9 +553,14 @@
                 (parsed.hostname === 'namu.wiki' || parsed.hostname.endsWith('.tistory.com') ||
                     (parsed.hostname === 'haneum.site' && /^\/songs\/[^/]+$/.test(parsed.pathname))))) {
                 if (mounted) { setUrlError(t('invalid_source_url')); setSaveStatus(''); }
+                else Spicetify.showNotification?.(t('invalid_source_url_discarded'), true);
                 return;
             }
-            if (!key) { if (mounted) { setUrlError(t('select_song_first')); setSaveStatus(''); } return; }
+            if (!key) {
+                if (mounted) { setUrlError(t('select_song_first')); setSaveStatus(''); }
+                else Spicetify.showNotification?.(t('select_song_first'), true);
+                return;
+            }
             if (next) urls[key] = next; else delete urls[key];
             try {
                 storage().set(PREFIX + 'sources', JSON.stringify(urls));
@@ -551,8 +570,12 @@
                 // automatic pronunciation is off and rows with gaps while it is on, and fast display only reorders providers.
                 const trackId = window.LyricsService?.getTranslationCacheId?.(key);
                 if (trackId) await window.LyricsService.clearTranslationCache(trackId);
-                if (mounted) setSaveStatus(t('saved'));
-            } catch (error) { if (mounted) setSaveStatus(error.message); }
+                const reloaded = reloadCurrentLyrics();
+                if (mounted) setSaveStatus(reloaded ? t('saved_reloaded') : t('saved'));
+            } catch (error) {
+                if (mounted) setSaveStatus(error.message);
+                else Spicetify.showNotification?.(error.message, true);
+            }
         };
         // Closing the window with Esc can unmount it without the field losing focus first.
         React.useEffect(() => () => { void commitUrl(typedUrl.current, false); }, []);
@@ -567,7 +590,7 @@
             source?.generated_lines?.length > 0 && h('p', null, t('generated_lines', source.generated_lines.length)),
             h('p', null, t('cover_note')),
             h('label', null, t('source_url_label'),
-                h('input', { value: url, onChange: event => { typedUrl.current = event.target.value; setUrl(event.target.value); },
+                h('input', { value: url, onChange: event => { typedUrl.current = event.target.value; setUrl(event.target.value); setSaveStatus(''); },
                     onKeyDown: event => { if (event.key === 'Enter') void commitUrl(event.target.value); },
                     onBlur: event => { void commitUrl(event.target.value); },
                     placeholder: t('source_url_placeholder'),
@@ -588,7 +611,11 @@
                     persist(() => { setFastLoading(enabled); setFast(enabled); });
                 } }),
                 ' ' + t('fast_label')),
-            h('p', { role: 'status' }, saveStatus),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+                h('p', { role: 'status', style: { margin: 0 } }, saveStatus),
+                saveStatus && h('button', { type: 'button', onClick: () => {
+                    setSaveStatus(reloadCurrentLyrics() ? t('reloaded_now') : t('reload_unavailable'));
+                }, style: { background: 'transparent', color: 'inherit', border: '1px solid #ffffff50', borderRadius: '16px', padding: '4px 12px', cursor: 'pointer', font: 'inherit' } }, t('reload_now'))),
             h('small', null, t('footer_note')));
     }
 

@@ -45,6 +45,7 @@ const Model = (() => {
         switchWindowMs: 10000, handoverMs: 8000, handoverLeadSec: 0.8, alignSec: 0.12, holdMaxSec: 3,
         maxHandoverSeeks: 3, aheadAtMs: 10000, aheadKeepMs: 10 * 60000, expirySafetyMs: 30000,
         transitionMs: 4000, restartBackSec: 3, lookupTimeoutMs: 17000, stateKeepMs: 10000, isrcTimeoutMs: 3000,
+        scanPollMs: 250,
         // DASH answers (MediaSource): seconds buffered ahead, played seconds kept when Chromium's audio buffer is full,
         // and how long a segment may take, when one that failed is tried again, when a full buffer is tried again.
         dashAheadSec: 30, dashBehindSec: 10, segmentTimeoutMs: 15000, segmentRetryMs: 1000, dashFullWaitMs: 2000,
@@ -56,13 +57,22 @@ const Model = (() => {
         en: {
             details_title: 'Playback details', quality_title: 'Sound quality', quality_now: 'Playing now: %1',
             quality_unknown: 'Not known yet: start a song', quality_spotify: 'Spotify plays this song with its own quality setting.',
+            switching_to: 'Connecting to %1…',
             announced: 'Announced by the source: %1', detected: 'Detected by the player: %1',
             detected_note: 'What the player received. Windows mixes the sound, so it is not a bit-perfect output.',
             other_device: 'Another device plays: extensions are used when this computer plays.',
             source_title: 'Source', source_detail: 'Plays this song and the next ones from the source you pick, until Spotify is closed. Your order stays as it is.',
             source_playing: 'Playing now', source_tag: 'temporary', source_reset: 'Back to my order',
-            search_again: 'Search again', search_again_detail: 'Asks every source on again for this song, even one that had nothing a minute ago.',
-            search_again_none: 'Still no source could play it: %1', searching: 'Searching every source…',
+            picking: 'Switching to %1…',
+            search_again: 'Search again', search_again_detail: 'Asks every enabled source above Spotify again for this song, bypassing recent misses and cooldowns.',
+            search_again_none: 'Still no source could play it: %1', searching: 'Searching all sources…',
+            playbar_scanning: 'Checking…', playbar_scanning_count: 'Checking (%1/%2)…',
+            scan_progress: 'Checking sources (%1/%2)…', scan_canceled: 'Source scan was canceled.',
+            scan_state_pending: 'Waiting', scan_state_probing: 'Checking status', scan_state_checking: 'Checking',
+            scan_state_connected: 'Connected', scan_state_available: 'Available', scan_state_skipped: 'Skipped', scan_state_failed: 'Failed',
+            toast_switched: 'Switched to %1.',
+            cta_open_settings: 'Open settings / sign in', cta_enable_extension: 'Turn on extension', cta_change_order: 'Change source order',
+            diag_summary: 'Detailed diagnostics',
             source_missing: "%1 doesn't have this song: it goes on from where it played, and your order stays as it was.",
             source_next: '%1 plays from the next song: this one goes on as it plays.',
             source_active: 'Temporary choice for this session: %1 is asked first, until Spotify is closed.',
@@ -81,11 +91,66 @@ const Model = (() => {
             note_set_aside: 'set aside: %1', note_inactive: 'inactive: %1',
             note_encrypted: 'encrypted audio, which the PC does not play', note_dash: 'a DASH manifest, which this version does not play',
             note_format: 'a format the PC does not play: %1', note_not_running: 'not a running audio source (starting or turned off)',
-            note_not_needed: 'not asked: a source above answered',
-            miss_encrypted: 'only encrypted audio (not played on the PC)', miss_limited: 'the source limited requests, try again later',
-            miss_down: 'the source did not answer (server or network)', miss_connect: 'connect the extension in its settings',
-            miss_format: 'only a format the PC does not play', miss_none: 'not in the extensions', miss_recent: 'not in the extensions a minute ago',
-            miss_no_source: 'no audio source extension is on', miss_starting: 'extensions are still starting',
+            note_not_needed: 'skipped: another source answered first',
+            detail_cooldown_left: '%1 (%2 s left)', detail_unsupported_codec: '%1 is not supported (supported: %2)',
+            detail_no_detail: 'no detail', detail_not_running: 'not running', detail_still_starting: 'still starting',
+            detail_below_spotify: 'below Spotify', detail_busy: 'busy: %1', detail_timeout: 'timeout: %1',
+            detail_busy_earlier: 'busy with earlier calls', detail_reported_failure: 'the extension reported a failure',
+            detail_conflict_kept: 'kept the conflicting extension', detail_replaced_by: 'replaced by %1',
+            detail_failed_repeatedly: 'turned off after 3 consecutive failures', detail_package_changed: 'package changed on this PC',
+            err_dash_not_played: 'DASH manifest not played: %1', err_not_ready: 'audio was not ready in time',
+            err_answered_late: 'answered after %1 s (past switch window)', err_player_unsupported: 'this player does not play %1',
+            err_seg_init_http: 'init segment HTTP %1', err_seg_init_unreachable: 'init segment unreachable',
+            err_seg_http: 'segment %1 HTTP %2', err_seg_unreachable: 'segment %1 unreachable',
+            err_seg_no_audio: 'segment %1 adds no audio',
+            err_media_aborted: 'media aborted', err_media_network: 'media network error', err_media_decode: 'media decode error',
+            err_media_not_supported: 'media format not supported', err_media_error: 'media error',
+            miss_remote: 'Playing on another device. Extensions are used when this computer plays.',
+            miss_remote_short: 'Another device',
+            miss_link_busy: 'Audio source extensions are not used during YouTube link playback.',
+            miss_link_busy_short: 'Link playback',
+            miss_runner_unavailable: 'Cannot reach the extension runner. Songs play from Spotify.',
+            miss_runner_unavailable_short: 'Runner unavailable',
+            miss_canceled: 'Source scan was canceled.',
+            miss_canceled_short: 'Scan canceled',
+            miss_stream_refused: 'The source refused the audio address (expired or forbidden). Try searching again.',
+            miss_stream_refused_short: 'Stream refused',
+            miss_stream_open_failed: 'Could not open the audio stream from the extension.',
+            miss_stream_open_failed_short: 'Stream open failed',
+            miss_encrypted: 'Only encrypted audio is available, which this PC does not play.',
+            miss_encrypted_short: 'Encrypted audio',
+            miss_format: 'Only an audio format this PC does not play is available.',
+            miss_format_short: 'Unsupported format',
+            miss_sign_in: 'Sign-in is required. Connect the extension in its settings.',
+            miss_sign_in_short: 'Sign-in needed',
+            miss_inactive: 'The extension is inactive. Check its settings or connection.',
+            miss_inactive_short: 'Inactive',
+            miss_limited: 'The source limited requests. Try again in a moment.',
+            miss_limited_short: 'Rate limited',
+            miss_quality: 'This song is not available in the selected quality. Try adjusting quality in settings.',
+            miss_quality_short: 'Quality unavailable',
+            miss_cooldown: 'Temporarily set aside after recent errors. Use Search again to retry now.',
+            miss_cooldown_short: 'Cooling down',
+            miss_busy: 'The extension is busy with an earlier request. Try again in a moment.',
+            miss_busy_short: 'Busy',
+            miss_starting: 'Extensions are still starting. Try searching again shortly.',
+            miss_starting_short: 'Starting',
+            miss_server_down: 'The extension server is not answering. Try again later.',
+            miss_server_down_short: 'Server down',
+            miss_network: 'Could not reach the extension due to a network error or timeout.',
+            miss_network_short: 'Network/timeout',
+            miss_extension_error: 'The extension encountered an error.',
+            miss_extension_error_short: 'Extension error',
+            miss_below_spotify: 'All enabled extensions are ordered below Spotify, so they were not asked.',
+            miss_below_spotify_short: 'Below Spotify',
+            miss_disabled: 'Installed audio source extensions are turned off. Turn one on to use it.',
+            miss_disabled_short: 'Extension off',
+            miss_no_source: 'No audio source extension is turned on.',
+            miss_no_source_short: 'No source on',
+            miss_recent: 'Not found in extensions under a minute ago. Use Search again to check now.',
+            miss_recent_short: 'Not found recently',
+            miss_none: 'This song was not found in the extensions.',
+            miss_none_short: 'Not found',
             manage_title: 'Extensions', manage_open: 'Manage extensions', loading: 'Reading…', play: 'Play', pause: 'Pause',
             third_party: 'Extensions are made by third parties and are not reviewed by Spotify-ex. You are responsible for the sources you install.',
             install_title: 'Install from an address', install_hint: 'Repository or package address (https://…)', install_continue: 'Continue',
@@ -99,6 +164,8 @@ const Model = (() => {
             installed_title: 'Installed', none_installed: 'No extension installed.', by: 'by %1', version: 'Version %1',
             status_running: 'Running', status_off: 'Off', status_inactive: 'Inactive: %1', status_turned_off: 'Turned off: %1', enabled: 'On',
             settings: 'Settings', settings_none: 'This extension has no settings.', save: 'Save', saved: 'Saved',
+            settings_autosave_note: 'Toggles, choices and defaults save immediately. Press Enter or Save for text, number and secret fields.',
+            settings_unsaved: 'Unsaved changes',
             setting_readonly: 'Not editable here',
             check_update: 'Check for updates', check_up_to_date: 'Up to date', check_applied: 'Updated: it asks nothing new',
             check_needs_ok: 'An update needs your OK', check_incompatible: 'The new version needs a newer app',
@@ -144,73 +211,139 @@ const Model = (() => {
         },
         ko: {
             details_title: '재생 상세 정보', quality_title: '음질', quality_now: '현재 재생 중: %1',
-            quality_unknown: '아직 알 수 없음: 곡을 재생하세요', quality_spotify: 'Spotify가 자체 음질 설정으로 이 곡을 재생합니다.',
+            quality_unknown: '아직 알 수 없습니다. 곡을 재생해 주세요.', quality_spotify: 'Spotify 자체 음질 설정으로 이 곡을 재생합니다.',
+            switching_to: '%1에 연결 중…',
             announced: '소스가 알린 정보: %1', detected: '플레이어가 감지한 정보: %1',
             detected_note: '플레이어가 받은 형식입니다. Windows가 소리를 섞어 출력하므로 원음 그대로 나가지는 않습니다.',
             other_device: '다른 기기에서 재생 중입니다. 확장은 이 컴퓨터에서 재생할 때 사용됩니다.',
-            source_title: '소스', source_detail: 'Spotify를 닫을 때까지 이 곡과 다음 곡들을 선택한 소스에서 재생합니다. 설정한 순서는 그대로 유지됩니다.',
+            source_title: '소스', source_detail: 'Spotify를 닫을 때까지 이 곡과 다음 곡을 선택한 소스에서 재생합니다. 설정한 순서는 유지됩니다.',
             source_playing: '지금 재생 중', source_tag: '임시', source_reset: '내 순서로 돌아가기',
-            search_again: '다시 찾기', search_again_detail: '켜진 소스 전체에 이 곡을 다시 묻습니다. 1분 안에 없다고 한 소스도 다시 묻습니다.',
-            search_again_none: '여전히 재생할 수 있는 소스가 없음: %1', searching: '모든 소스에 다시 묻는 중…',
-            source_missing: '%1에 이 곡이 없습니다. 재생하던 소스에서 계속 재생되며, 순서는 그대로 유지됩니다.',
-            source_next: '%1에서 다음 곡부터 재생합니다. 이 곡은 지금처럼 계속 재생됩니다.',
-            source_active: '이번 세션의 임시 선택: Spotify를 닫을 때까지 %1을(를) 가장 먼저 확인합니다.',
+            picking: '%1 소스로 전환 중…',
+            search_again: '다시 찾기', search_again_detail: 'Spotify 위에 켜진 모든 소스에서 이 곡을 다시 찾습니다. 최근 미발견과 일시 제외도 건너뛰고 바로 확인합니다.',
+            search_again_none: '재생할 수 있는 소스를 찾지 못했습니다: %1', searching: '모든 소스를 확인하고 있습니다…',
+            playbar_scanning: '확인 중…', playbar_scanning_count: '확인 중 (%1/%2)…',
+            scan_progress: '소스 확인 중 (%1/%2)…', scan_canceled: '소스 검색을 취소했습니다.',
+            scan_state_pending: '대기 중', scan_state_probing: '상태 확인 중', scan_state_checking: '확인 중',
+            scan_state_connected: '연결됨', scan_state_available: '사용 가능', scan_state_skipped: '건너뜀', scan_state_failed: '실패',
+            toast_switched: '%1 소스로 전환했습니다.',
+            cta_open_settings: '설정/로그인 열기', cta_enable_extension: '확장 켜기', cta_change_order: '소스 순서 변경',
+            diag_summary: '상세 진단 정보',
+            source_missing: '%1에서 이 곡을 찾지 못했습니다. 기존 소스에서 계속 재생하며 순서는 유지됩니다.',
+            source_next: '%1에서 다음 곡부터 재생합니다. 이 곡은 현재 소스에서 계속 재생합니다.',
+            source_active: '이번 세션의 임시 선택: Spotify를 닫을 때까지 \'%1\' 소스를 가장 먼저 확인합니다.',
             source_none: '켜진 오디오 소스 확장이 없습니다.',
             why_title: '이 소스를 선택한 이유', why_none: '이 곡에 대해 기록된 확장 시도가 아직 없습니다.', why_asked: '확인한 소스',
-            why_ms: '%1 · %2 ms', why_skipped: '건너뜀: %1', why_chosen: '선택됨: %1', why_none_chosen: '곡을 가진 소스가 없음',
+            why_ms: '%1 · %2 ms', why_skipped: '건너뜀: %1', why_chosen: '선택됨: %1', why_none_chosen: '이 곡을 찾은 소스가 없습니다',
             why_open_ok: '%1 ms 만에 열림', why_open_failed: '%1 ms 후 열기 실패: %2', why_http: 'HTTP %1',
             why_announced: '소스가 알린 정보: %1', why_ext_quality: '자체 설정: %1(%2)', why_detected: '플레이어가 감지한 정보: %1',
-            why_fallback: '대체: %1', why_error: '마지막 오류: %1', why_ahead: '곡을 재생하기 전에 미리 확인함',
+            why_fallback: '대체: %1', why_error: '마지막 오류: %1', why_ahead: '곡을 재생하기 전에 미리 확인했습니다',
             outcome_found: '찾음', outcome_not_found: '찾지 못함', outcome_sign_in: '로그인 필요', outcome_rate_limited: '요청 한도 초과',
-            outcome_quality_unavailable: '해당 음질 없음', outcome_server_down: '서버 중단', outcome_network: '네트워크 오류 또는 시간 초과',
+            outcome_quality_unavailable: '해당 음질 없음', outcome_server_down: '서버 응답 없음', outcome_network: '네트워크 오류 또는 시간 초과',
             outcome_skipped: '건너뜀', outcome_bug: '확장 오류',
-            note_picked: '이번 실행 동안 플레이어에서 선택함', note_goes_on: '곡은 재생하던 곳에서 계속됩니다',
-            note_recent_miss: 'Spotify: 1분 안에 이 곡을 가진 확장이 없어 다시 묻지 않음', note_no_source: 'Spotify: 물어볼 소스가 없음',
-            note_none_had: 'Spotify: 이 곡을 가진 확장이 없음', note_refused: '확장에 다시 물음: 음원 주소가 거부됨(만료되었거나 사라짐)',
+            note_picked: '이번 세션 동안 플레이어에서 선택함', note_goes_on: '곡은 기존 소스에서 계속 재생됩니다',
+            note_recent_miss: 'Spotify: 1분 안에 찾지 못해 다시 확인하지 않음', note_no_source: 'Spotify: 확인할 소스가 없음',
+            note_none_had: 'Spotify: 이 곡을 찾은 확장이 없음', note_refused: '확장에 다시 확인함: 음원 주소 접근이 거부됨(만료 또는 삭제)',
             note_set_aside: '잠시 제외됨: %1', note_inactive: '비활성: %1',
             note_encrypted: '암호화된 음원이라 PC에서 재생하지 않음', note_dash: '이 버전에서 재생하지 않는 DASH 음원',
             note_format: 'PC에서 재생하지 않는 형식: %1', note_not_running: '실행 중인 오디오 소스가 아님(시작 중이거나 꺼짐)',
-            note_not_needed: '위 소스가 먼저 답해서 묻지 않음',
-            miss_encrypted: '암호화된 음원만 있음(PC에서 재생 안 함)', miss_limited: '확장 서버가 요청을 제한함, 잠시 뒤 다시 시도',
-            miss_down: '확장 서버가 응답하지 않음(서버 또는 네트워크)', miss_connect: '확장 설정에서 연결이 필요함',
-            miss_format: 'PC에서 재생하지 않는 형식만 있음', miss_none: '확장에 이 곡이 없음', miss_recent: '1분 전 확장에 없었음',
-            miss_no_source: '켜진 오디오 소스 확장이 없음', miss_starting: '확장이 아직 시작 중',
+            note_not_needed: '다른 소스에서 먼저 찾아 건너뜀',
+            detail_cooldown_left: '%1(%2초 남음)', detail_unsupported_codec: '%1 미지원(지원: %2)',
+            detail_no_detail: '상세 정보 없음', detail_not_running: '실행 중이 아님', detail_still_starting: '아직 시작 중',
+            detail_below_spotify: 'Spotify 아래 순서', detail_busy: '요청 처리 중: %1', detail_timeout: '시간 초과: %1',
+            detail_busy_earlier: '이전 요청 처리 중', detail_reported_failure: '확장이 실패를 보고함',
+            detail_conflict_kept: '충돌하는 기존 확장을 유지함', detail_replaced_by: '%1로 대체됨',
+            detail_failed_repeatedly: '3회 연속 실패로 자동 꺼짐', detail_package_changed: '패키지 파일이 변경되어 꺼짐',
+            err_dash_not_played: 'DASH 음원을 재생할 수 없음: %1', err_not_ready: '제한 시간 안에 재생 준비가 완료되지 않음',
+            err_answered_late: '%1초 뒤에 응답해 전환 시간을 넘김', err_player_unsupported: '이 플레이어에서 재생할 수 없는 형식(%1)',
+            err_seg_init_http: '초기화 세그먼트 HTTP %1', err_seg_init_unreachable: '초기화 세그먼트 연결 실패',
+            err_seg_http: '세그먼트 %1 HTTP %2', err_seg_unreachable: '세그먼트 %1 연결 실패',
+            err_seg_no_audio: '세그먼트 %1에 오디오 데이터 없음',
+            err_media_aborted: '미디어 재생이 중단됨', err_media_network: '미디어 네트워크 오류', err_media_decode: '미디어 디코딩 오류',
+            err_media_not_supported: '지원하지 않는 미디어 형식', err_media_error: '미디어 오류',
+            miss_remote: '다른 기기에서 재생 중입니다. 확장은 이 컴퓨터에서 재생할 때 사용됩니다.',
+            miss_remote_short: '다른 기기 재생',
+            miss_link_busy: 'YouTube 링크 재생 중에는 오디오 소스 확장을 사용하지 않습니다.',
+            miss_link_busy_short: '링크 재생 중',
+            miss_runner_unavailable: '확장 실행기에 연결할 수 없습니다. 곡은 Spotify에서 재생됩니다.',
+            miss_runner_unavailable_short: '실행기 연결 불가',
+            miss_canceled: '소스 검색을 취소했습니다.',
+            miss_canceled_short: '검색 취소됨',
+            miss_stream_refused: '음원 서버가 재생 주소를 거부했습니다(만료 또는 접근 제한). 다시 찾기를 시도해 주세요.',
+            miss_stream_refused_short: '음원 접근 거부',
+            miss_stream_open_failed: '확장에서 받은 음원을 재생하지 못했습니다.',
+            miss_stream_open_failed_short: '재생 열기 실패',
+            miss_encrypted: '암호화된 음원만 있어 PC에서 재생할 수 없습니다.',
+            miss_encrypted_short: '암호화 음원',
+            miss_format: 'PC에서 재생할 수 없는 오디오 형식만 있습니다.',
+            miss_format_short: '미지원 형식',
+            miss_sign_in: '확장에 로그인이 필요합니다. 확장 설정에서 연결해 주세요.',
+            miss_sign_in_short: '로그인 필요',
+            miss_inactive: '확장이 비활성 상태입니다. 확장 설정이나 연결 상태를 확인해 주세요.',
+            miss_inactive_short: '비활성 상태',
+            miss_limited: '확장 서버가 요청을 제한했습니다. 잠시 뒤 다시 시도해 주세요.',
+            miss_limited_short: '요청 제한',
+            miss_quality: '설정한 음질로 이 곡을 제공하지 않습니다. 확장 설정에서 음질을 조정해 보세요.',
+            miss_quality_short: '음질 미지원',
+            miss_cooldown: '최근 오류로 확장이 잠시 제외되었습니다. 다시 찾기로 바로 재시도할 수 있습니다.',
+            miss_cooldown_short: '일시 제외됨',
+            miss_busy: '확장이 이전 요청을 처리하고 있습니다. 잠시 뒤 다시 시도해 주세요.',
+            miss_busy_short: '요청 처리 중',
+            miss_starting: '확장이 아직 시작 중입니다. 잠시 뒤 다시 찾아 보세요.',
+            miss_starting_short: '시작 중',
+            miss_server_down: '확장 서버가 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요.',
+            miss_server_down_short: '서버 오류',
+            miss_network: '네트워크 오류 또는 응답 시간 초과로 확장에 연결하지 못했습니다.',
+            miss_network_short: '네트워크/시간 초과',
+            miss_extension_error: '확장 실행 중 오류가 발생했습니다.',
+            miss_extension_error_short: '확장 오류',
+            miss_below_spotify: '켜진 확장이 모두 Spotify 아래 순서에 있어 확인하지 않았습니다.',
+            miss_below_spotify_short: 'Spotify 아래 순서',
+            miss_disabled: '설치된 오디오 소스 확장이 꺼져 있습니다. 확장을 켜 주세요.',
+            miss_disabled_short: '확장 꺼짐',
+            miss_no_source: '켜진 오디오 소스 확장이 없습니다.',
+            miss_no_source_short: '켜진 확장 없음',
+            miss_recent: '1분 전에 확장에서 찾지 못해 다시 확인하지 않았습니다. 다시 찾기로 바로 재확인할 수 있습니다.',
+            miss_recent_short: '최근 미발견',
+            miss_none: '확장에서 이 곡을 찾지 못했습니다.',
+            miss_none_short: '곡 없음',
             manage_title: '확장', manage_open: '확장 관리', loading: '읽는 중…', play: '재생', pause: '일시정지',
             third_party: '확장은 제3자가 만들며 Spotify-ex가 검토하지 않습니다. 설치하는 소스에 대한 책임은 사용자에게 있습니다.',
             install_title: '주소로 설치', install_hint: '저장소 또는 패키지 주소(https://…)', install_continue: '계속',
-            install_error: '설치하지 못했습니다: %1', prompt_install: '%1을(를) 설치할까요?', prompt_update: '%1을(를) 업데이트할까요?', prompt_by: '%1 · 버전 %2',
-            prompt_source: '출처: %1', prompt_replaces: '설치된 버전 %1을(를) 교체합니다',
+            install_error: '설치하지 못했습니다: %1', prompt_install: '\'%1\' 확장을 설치할까요?', prompt_update: '\'%1\' 확장을 업데이트할까요?', prompt_by: '%1 · 버전 %2',
+            prompt_source: '출처: %1', prompt_replaces: '설치된 버전 %1에서 교체합니다',
             prompt_changes: '바뀌는 점', actions_title: '하는 일', action_critical: '고위험', action_no_why: '(이유를 밝히지 않음)',
             action_hosts: '웹사이트: %1', action_any_host: '모든 웹사이트',
             critical_warning: '고위험 작업은 계정을 변경하거나, 곡을 가져오는 곳을 바꾸거나, 임의의 웹페이지를 표시할 수 있습니다. 만든 사람을 신뢰하는 경우에만 허용하세요.',
             risk_accept: '이 확장은 제3자가 만들었으며, 본인의 책임하에 설치한다는 것을 이해합니다',
-            install: '설치', update_accept: '수락', cancel: '취소', installed_done: '%1을(를) 설치했습니다',
+            install: '설치', update_accept: '수락', cancel: '취소', installed_done: '\'%1\' 설치를 완료했습니다',
             installed_title: '설치됨', none_installed: '설치된 확장이 없습니다.', by: '만든 사람: %1', version: '버전 %1',
             status_running: '실행 중', status_off: '꺼짐', status_inactive: '비활성: %1', status_turned_off: '꺼짐: %1', enabled: '켜짐',
             settings: '설정', settings_none: '이 확장에는 설정이 없습니다.', save: '저장', saved: '저장했습니다',
-            setting_readonly: '여기서는 바꿀 수 없음',
-            check_update: '업데이트 확인', check_up_to_date: '최신 상태', check_applied: '업데이트되었습니다. 새로 요청하는 권한은 없습니다',
+            settings_autosave_note: '토글·선택·기본값은 즉시 저장됩니다. 텍스트·숫자·비밀 값은 Enter 또는 저장 버튼으로 저장하세요.',
+            settings_unsaved: '저장되지 않은 변경 사항이 있습니다',
+            setting_readonly: '여기서는 바꿀 수 없습니다',
+            check_update: '업데이트 확인', check_up_to_date: '최신 상태입니다', check_applied: '업데이트했습니다. 새로 요청하는 권한은 없습니다.',
             check_needs_ok: '승인이 필요한 업데이트가 있습니다', check_incompatible: '새 버전에는 더 최신 앱이 필요합니다',
             check_blocked: '새 버전은 차단되었습니다', check_failed: '확인할 수 없습니다: %1',
             change_action: '새로 추가: %1', change_host: '새 웹사이트: %1', change_any_host: '모든 웹사이트', change_why: '%1의 새 이유',
-            change_code: '코드가 바뀜', change_other: '바뀜: %1',
-            remove: '제거', remove_sure: '제거 확정', remove_confirm: '%1을(를) 제거할까요? 설정과 저장된 데이터도 함께 삭제됩니다.',
-            order_title: '오디오 소스', order_footer: '각 곡마다 위에서 아래로 확인합니다. 곡을 가진 첫 번째 소스에서 재생됩니다.',
-            order_spotify_detail: '위에 있는 소스에 곡이 없을 때 재생됩니다', order_below: '묻지 않음: Spotify가 위에 있습니다',
+            change_code: '코드가 변경되었습니다', change_other: '변경됨: %1',
+            remove: '제거', remove_sure: '제거 확정', remove_confirm: '\'%1\' 확장을 제거할까요? 설정과 저장된 데이터도 함께 삭제됩니다.',
+            order_title: '오디오 소스', order_footer: '각 곡마다 위에서 아래로 확인하며, 곡을 찾은 첫 번째 소스에서 재생합니다.',
+            order_spotify_detail: '위에 있는 소스에 곡이 없을 때 재생합니다', order_below: 'Spotify 아래에 있어 확인하지 않습니다',
             move_up: '위로 이동', move_down: '아래로 이동',
             error_runner_missing: '이 PC에 확장 실행기가 설치되어 있지 않습니다.', error_runner_failed: '확장 실행기를 시작하지 못했습니다. 곡은 Spotify에서 재생됩니다.',
             error_runner_no_answer: '확장 실행기가 응답하지 않습니다. 광고 차단·보안 프로그램이 이 PC 안의 연결을 막고 있는지 확인해 주세요. 곡은 Spotify에서 재생됩니다.',
             error_network: '도우미가 응답하지 않았습니다.', error_other: '처리하지 못했습니다: %1',
-            check_waiting: '업데이트를 찾았습니다. 게시되고 하루 뒤에 적용됩니다', check_repo_changed: '저장소가 바뀌어 업데이트를 거부했습니다',
-            check_declined: '현재 버전을 유지했습니다', check_source_gone: '저장소가 더 이상 없습니다. 이 PC에 있는 사본으로 계속 실행됩니다',
-            check_not_repository: '패키지 주소로 설치해 확인할 저장소가 없습니다',
+            check_waiting: '업데이트를 찾았습니다. 게시되고 하루 뒤에 적용됩니다.', check_repo_changed: '저장소가 바뀌어 업데이트를 거부했습니다.',
+            check_declined: '현재 버전을 유지했습니다.', check_source_gone: '저장소가 더 이상 없습니다. 이 PC에 있는 사본으로 계속 실행됩니다.',
+            check_not_repository: '패키지 주소로 설치해 확인할 저장소가 없습니다.',
             status_idle: '켜짐', status_cooldown: '잠시 제외됨: %1', status_sign_in: '다시 로그인 필요: %1', status_error: '마지막 오류: %1',
             prompt_new: '이 버전에서 새로 추가됨', prompt_not_newer: '이 버전(또는 더 최신 버전)이 이미 설치되어 있습니다.',
             prompt_incompatible: '이 버전에는 더 최신 앱이 필요합니다', install_missing: '나열된 작업을 모두 수락해야 합니다: %1',
-            clash_title: '어느 것을 유지할까요?', clash_exclusive: '%2이(가) 현재 제공 중인 %1을(를) 대체합니다', clash_conflict: '%1(설치됨)과(와) 호환되지 않음',
-            clash_replaces: '%1(설치됨)을(를) 대체함', clash_keep_new: '%1 사용(다른 확장은 %2 상태로 설치 유지)', clash_keep_old: '%1 유지',
+            clash_title: '어느 것을 유지할까요?', clash_exclusive: '%2에서 제공 중인 %1 기능을 대체합니다', clash_conflict: '%1(설치됨)과 호환되지 않습니다',
+            clash_replaces: '%1(설치됨) 확장을 대체합니다', clash_keep_new: '%1 사용(다른 확장은 %2 상태로 설치 유지)', clash_keep_old: '%1 유지',
             clash_idle: '대기', clash_off: '꺼짐',
-            setting_set: '설정됨(표시하지 않음)', setting_unset: '설정 안 됨', setting_default: '기본값', setting_pressed: '완료',
+            setting_set: '설정됨(표시하지 않음)', setting_unset: '설정 안 됨', setting_default: '기본값', setting_pressed: '완료했습니다',
             tab_store: '스토어', tab_installed_updates: '설치됨(%1)', store_search: '확장 검색',
             cat_all: '모두', cat_lyrics: '가사', cat_playback: '재생 & 오디오', cat_library: '라이브러리', cat_discovery: '탐색',
             cat_stats: '통계', cat_look: '화면 & 테마', cat_social: '소셜', cat_tools: '도구', cat_other: '기타',
@@ -244,7 +377,9 @@ const Model = (() => {
     NOTES['not playable here: a DASH manifest, which the PC does not play'] = 'note_dash';
     NOTES['not a running audio source'] = 'note_not_running';
     NOTES['not needed: a source above answered'] = 'note_not_needed';
-    const PREFIXED = [['set aside: ', 'note_set_aside'], ['inactive: ', 'note_inactive'], ['not playable here: ', 'note_format']];
+    NOTES['not needed: another source answered first'] = 'note_not_needed';
+    const PREFIXED = [['set aside: ', 'note_set_aside'], ['inactive: ', 'note_inactive'], ['not playable here: ', 'note_format'],
+        ['disabled: ', 'status_turned_off'], ['busy: ', 'detail_busy'], ['timeout: ', 'detail_timeout']];
     const ACTIONS = {
         en: { 'playback.control': 'Control playback', 'playback.queue': 'Edit the queue', 'playback.events': 'Know what you play',
             'lyrics.provide': 'Provide lyrics', 'trackinfo.provide': 'Add song details', 'audio.source': 'Play audio from elsewhere',
@@ -289,28 +424,125 @@ const Model = (() => {
         // The runner's own label (the source's free text when it gave no codec, depth or rate).
         return stream.quality ? String(stream.quality).replace(/\s+/g, ' ').trim().slice(0, 80) : '';
     }
+    const EXCLUDED_REASONS = new Set(['miss_disabled', 'miss_below_spotify', 'not_needed']);
+    const SERVER_OR_NETWORK = new Set(['miss_server_down', 'miss_network']);
+    const GLOBAL_REASONS = new Set(['miss_remote', 'miss_link_busy', 'miss_runner_unavailable', 'miss_canceled']);
+    const HTTP_REFUSED_RE = /\bHTTP\s*(401|403|404|410)\b/i;
+
+    function classifySkipped(skippedReason, detail) {
+        const low = String(skippedReason || detail || '').trim().toLowerCase();
+        if (!low) return null;
+        if (low.includes('encrypted')) return 'miss_encrypted';
+        if (low.includes('not playable here')) return 'miss_format';
+        if (low === 'below spotify' || low.startsWith('below spotify')) return 'miss_below_spotify';
+        if (low === 'disabled' || low.startsWith('disabled:')) return 'miss_disabled';
+        if (low === 'still starting' || low === 'not a running audio source') return 'miss_starting';
+        if (low === 'inactive' || low.startsWith('inactive:')) return 'miss_inactive';
+        if (low.startsWith('set aside:') || low.includes('cooldown')) return 'miss_cooldown';
+        if (low.startsWith('busy:') || low.startsWith('busy ')) return 'miss_busy';
+        if (low.startsWith('not needed')) return 'not_needed';
+        return null;
+    }
+    /** Classify one asked/scan entry into a PC unconnected reason key (or null when found/pending). */
+    function classifyAsk(entry) {
+        if (!entry || typeof entry !== 'object') return null;
+        const outcome = entry.outcome, said = String(entry.skippedReason || entry.detail || '');
+        if (outcome === 'found' || entry.state === 'ok') return null;
+        if (outcome === 'not-found') return 'miss_none';
+        if (outcome === 'sign-in') return 'miss_sign_in';
+        if (outcome === 'rate-limited' || /\b429\b/.test(said)) return 'miss_limited';
+        if (outcome === 'quality-unavailable') return 'miss_quality';
+        if (outcome === 'server-down') return 'miss_server_down';
+        if (outcome === 'network') return 'miss_network';
+        if (outcome === 'skipped' || entry.state === 'skipped') return classifySkipped(entry.skippedReason, entry.detail);
+        if (outcome === 'bug' || entry.state === 'failed' || outcome) return 'miss_extension_error';
+        return null;
+    }
     /**
-     * Why no extension plays a song, as one key of the playbar line, from the runner's attempt: the most telling
-     * reason wins (encrypted audio found somewhere says more than "not found" elsewhere). null when one was chosen.
+     * PC unified 20-reason classifier matching Android UnconnectedSummary.pick priority plus PC-specific
+     * reasons (encrypted, unsupported format, remote device, link playback, runner unavailable, canceled).
+     * Returns a `miss_*` string key, or null when an extension is connected without error.
      */
-    function missReason(attempt) {
-        if (!attempt || attempt.chosen) return null;
+    function missReason(attempt, opts = {}) {
+        if (opts.globalReason && GLOBAL_REASONS.has(opts.globalReason)) return opts.globalReason;
+        if (opts.scanReason === 'canceled' || attempt?.fallback === 'canceled') return 'miss_canceled';
+        if (!attempt) return opts.playable === false || opts.scanReason === 'not-playable' ? 'miss_stream_open_failed' : null;
+        const open = attempt.open;
+        const isRefusedOpen = open && open.ok === false && (refused(open.httpStatus) || HTTP_REFUSED_RE.test(String(open.error || '')));
+        if (attempt.chosen) {
+            if (opts.playable === false) return 'miss_stream_open_failed';
+            if (open && open.ok === false) return isRefusedOpen ? 'miss_stream_refused' : 'miss_stream_open_failed';
+            if (opts.scanReason === 'not-playable') return 'miss_stream_open_failed';
+            if (attempt.error && String(attempt.error).trim()) {
+                return HTTP_REFUSED_RE.test(String(attempt.error)) ? 'miss_stream_refused' : 'miss_stream_open_failed';
+            }
+            if (attempt.fallback && String(attempt.fallback).startsWith('Spotify')) return 'miss_stream_open_failed';
+            return null;
+        }
+        if (open && open.ok === false) return isRefusedOpen ? 'miss_stream_refused' : 'miss_stream_open_failed';
+        if (opts.scanReason === 'not-playable') return 'miss_stream_open_failed';
+        const asked = Array.isArray(attempt.asked) ? attempt.asked : (Array.isArray(attempt.items) ? attempt.items : []);
+        const reasons = asked.map(classifyAsk).filter(Boolean);
+        const all = new Set(reasons);
+        const active = reasons.filter(r => !EXCLUDED_REASONS.has(r));
         const fallback = String(attempt.fallback || '');
+        if (all.has('miss_encrypted')) return 'miss_encrypted';
+        if (all.has('miss_format')) return 'miss_format';
+        if (all.has('miss_sign_in')) return 'miss_sign_in';
+        if (all.has('miss_inactive')) return 'miss_inactive';
+        if (all.has('miss_limited')) return 'miss_limited';
+        if (all.has('miss_quality')) return 'miss_quality';
+        if (all.has('miss_cooldown')) return 'miss_cooldown';
+        if (all.has('miss_busy')) return 'miss_busy';
+        if (all.has('miss_starting')) return 'miss_starting';
+        if (active.length && active.every(r => SERVER_OR_NETWORK.has(r))) {
+            return active.includes('miss_server_down') ? 'miss_server_down' : 'miss_network';
+        }
+        if (all.has('miss_extension_error')) return 'miss_extension_error';
+        if (!active.length) {
+            if (all.has('miss_below_spotify')) return 'miss_below_spotify';
+            if (all.has('miss_disabled')) return 'miss_disabled';
+        }
         if (fallback.includes('under a minute ago')) return 'miss_recent';
         if (fallback.includes('no source to ask')) return 'miss_no_source';
-        const asked = Array.isArray(attempt.asked) ? attempt.asked : [];
-        const said = a => String(a.skippedReason || a.detail || '');
-        if (asked.some(a => said(a).includes('encrypted'))) return 'miss_encrypted';
-        if (asked.some(a => said(a).startsWith('not playable here'))) return 'miss_format';
-        if (asked.some(a => a.outcome === 'rate-limited' || /\b429\b/.test(said(a)))) return 'miss_limited';
-        if (asked.some(a => a.outcome === 'sign-in' || said(a).startsWith('inactive: '))) return 'miss_connect';
-        if (asked.length && asked.every(a => said(a) === 'not a running audio source')) return 'miss_starting';
-        if (asked.length && asked.every(a => ['server-down', 'network'].includes(a.outcome) || said(a) === 'not a running audio source')) return 'miss_down';
-        return asked.length ? 'miss_none' : null;
+        if (!active.length && asked.length) return 'miss_no_source';
+        if (asked.length || fallback.includes('no extension had it')) return 'miss_none';
+        return null;
     }
-    /** The line under the playbar: "<source> · FLAC · 24-bit · 48 kHz", "Spotify" (with why, when the runner said), with the temporary tag of a session pick. */
+    const missShortLabel = (lang, reason) => reason ? t(lang, STRINGS.en[reason + '_short'] ? reason + '_short' : reason) : '';
+    function missAction(reason) {
+        if (['miss_sign_in', 'miss_inactive', 'miss_quality', 'miss_extension_error'].includes(reason)) return 'openSettings';
+        if (reason === 'miss_disabled') return 'enableExtension';
+        if (reason === 'miss_below_spotify') return 'focusOrder';
+        if (reason === 'miss_no_source') return 'openManager';
+        return null;
+    }
+    /** Calm playbar line: "Spotify" on fallback, "<source> · FLAC…" on extension, brief progress only on manual scan/switch. */
+    function playbarLine(lang, playing) {
+        if (playing?.scanning) {
+            return playing.scanning.total > 0
+                ? t(lang, 'playbar_scanning_count', playing.scanning.completed, playing.scanning.total)
+                : t(lang, 'playbar_scanning');
+        }
+        if (playing?.switching && playing?.manualSwitch) {
+            return t(lang, 'switching_to', playing.switching.name || playing.switching.extension);
+        }
+        const label = playing?.extension
+            ? [playing.name || playing.extension, qualityLabel(playing.stream)].filter(Boolean).join(' · ')
+            : 'Spotify';
+        return playing?.temporary ? label + ' · ' + t(lang, 'source_tag') : label;
+    }
+    /** Tooltip for the playbar button, surfacing a short unconnected reason on hover without playbar noise. */
+    function playbarTitle(lang, playing) {
+        if (playing?.scanning) return t(lang, 'details_title') + ': ' + playbarLine(lang, playing);
+        if (playing?.switching) return t(lang, 'details_title') + ': ' + t(lang, 'switching_to', playing.switching.name || playing.switching.extension);
+        if (!playing?.extension && playing?.miss) return t(lang, 'details_title') + ': Spotify · ' + missShortLabel(lang, playing.miss);
+        return t(lang, 'details_title') + ': ' + playbarLine(lang, playing);
+    }
+    /** Current playback line for the details modal (including Switching state). */
     function sourceLine(lang, playing) {
-        const miss = !playing?.extension && playing?.miss ? ' · ' + t(lang, playing.miss) : '';
+        if (playing?.switching) return t(lang, 'switching_to', playing.switching.name || playing.switching.extension);
+        const miss = !playing?.extension && playing?.miss ? ' · ' + missShortLabel(lang, playing.miss) : '';
         const label = playing?.extension ? [playing.name || playing.extension, qualityLabel(playing.stream)].filter(Boolean).join(' · ') : 'Spotify' + miss;
         return playing?.temporary ? label + ' · ' + t(lang, 'source_tag') : label;
     }
@@ -450,12 +682,61 @@ const Model = (() => {
     }
 
     const outcomeLabel = (lang, key) => t(lang, OUTCOMES[key] || 'outcome_bug');
+    const COOLDOWN_KEYS = { 'rate-limited': 'outcome_rate_limited', 'rate limited': 'outcome_rate_limited',
+        'server-down': 'outcome_server_down', 'network': 'outcome_network', 'network error': 'outcome_network' };
+    /** Localize known English engine detail strings (Android parseEngineDetail parity + PC specifics); masks URLs. */
+    function localizeDetail(lang, raw) {
+        const masked = maskText(raw).trim();
+        if (!masked) return '';
+        const low = masked.toLowerCase();
+        const cd = masked.match(/^(rate-limited|server-down|network error|network),\s*(\d+)\s*s\s*left$/i);
+        if (cd) return t(lang, 'detail_cooldown_left', t(lang, COOLDOWN_KEYS[cd[1].toLowerCase()] || 'outcome_network'), cd[2]);
+        if (COOLDOWN_KEYS[low]) return t(lang, COOLDOWN_KEYS[low]);
+        const fmt = masked.match(/^([A-Za-z0-9_+.-]+)\s+is not one of\s+(.+)$/i);
+        if (fmt) return t(lang, 'detail_unsupported_codec', fmt[1], fmt[2]);
+        if (low === 'no detail') return t(lang, 'detail_no_detail');
+        if (low === 'not running' || low.endsWith(' is not running')) return t(lang, 'detail_not_running');
+        if (low === 'still starting') return t(lang, 'detail_still_starting');
+        if (low === 'below spotify') return t(lang, 'detail_below_spotify');
+        if (low === 'disabled') return t(lang, 'status_off');
+        if (low.startsWith('disabled:')) return t(lang, 'status_turned_off', localizeDetail(lang, masked.slice(9)));
+        if (low.startsWith('turned off:')) return t(lang, 'status_turned_off', localizeDetail(lang, masked.slice(11)));
+        if (low.startsWith('busy:')) return t(lang, 'detail_busy', localizeDetail(lang, masked.slice(5)));
+        if (low.startsWith('timeout:')) return t(lang, 'detail_timeout', localizeDetail(lang, masked.slice(8)));
+        if (low === 'busy with earlier calls: not run' || low === 'busy with earlier calls') return t(lang, 'detail_busy_earlier');
+        if (low === 'the extension said it failed') return t(lang, 'detail_reported_failure');
+        if (low === 'kept the extension it conflicts with') return t(lang, 'detail_conflict_kept');
+        if (low.startsWith('replaced by ')) return t(lang, 'detail_replaced_by', masked.slice(12).trim());
+        if (low.startsWith('failed 3 times in a row')) return t(lang, 'detail_failed_repeatedly');
+        if (low === 'its package changed on this pc' || low === 'its package changed on the phone') return t(lang, 'detail_package_changed');
+        return masked;
+    }
+    /** Localize known PC open.error / attempt.error strings; masks URLs. */
+    function localizeError(lang, raw) {
+        const masked = maskText(raw).trim();
+        if (!masked) return '';
+        let m;
+        if ((m = masked.match(/^DASH manifest not played:\s*(.+)$/i))) return t(lang, 'err_dash_not_played', m[1]);
+        if (masked === 'not ready in time') return t(lang, 'err_not_ready');
+        if ((m = masked.match(/^answered after (\d+) s$/i))) return t(lang, 'err_answered_late', m[1]);
+        if ((m = masked.match(/^this player does not play (.+)$/i))) return t(lang, 'err_player_unsupported', m[1]);
+        if ((m = masked.match(/^segment init HTTP (\d{3})$/i))) return t(lang, 'err_seg_init_http', m[1]);
+        if (/^segment init unreachable$/i.test(masked)) return t(lang, 'err_seg_init_unreachable');
+        if ((m = masked.match(/^segment (\d+\/\d+) HTTP (\d{3})$/i))) return t(lang, 'err_seg_http', m[1], m[2]);
+        if ((m = masked.match(/^segment (\d+\/\d+) unreachable$/i))) return t(lang, 'err_seg_unreachable', m[1]);
+        if ((m = masked.match(/^segment (\d+\/\d+) adds no audio$/i))) return t(lang, 'err_seg_no_audio', m[1]);
+        const mediaKey = { 'media aborted': 'err_media_aborted', 'media network': 'err_media_network',
+            'media decode': 'err_media_decode', 'media not supported': 'err_media_not_supported', 'media error': 'err_media_error' }[masked.toLowerCase()];
+        if (mediaKey) return t(lang, mediaKey);
+        return localizeDetail(lang, masked);
+    }
     /** A note ("a; b" parts) in the page's language where it is one of the engine's fixed ones. */
     function note(lang, text) {
-        return String(text ?? '').split('; ').map(part => {
+        return String(text ?? '').split('; ').map(rawPart => {
+            const part = maskText(rawPart);
             if (NOTES[part]) return t(lang, NOTES[part]);
             const prefixed = PREFIXED.find(([prefix]) => part.startsWith(prefix));
-            return prefixed ? t(lang, prefixed[1], part.slice(prefixed[0].length)) : part;
+            return prefixed ? t(lang, prefixed[1], localizeDetail(lang, part.slice(prefixed[0].length))) : localizeDetail(lang, part);
         }).join('; ');
     }
     /** "Why this source?" as lines ({kind: head | line | muted, text}), as Android's WhySourceSheet writes them. */
@@ -467,16 +748,16 @@ const Model = (() => {
             ...(attempt.ahead ? [{ kind: 'muted', text: t(lang, 'why_ahead') }] : []),
             { kind: 'head', text: t(lang, 'why_asked') },
             ...asked.map(a => ({ kind: 'line', text: nameOf(a.extension) + ' — '
-                + (a.skippedReason ? t(lang, 'why_skipped', note(lang, maskText(a.skippedReason))) : t(lang, 'why_ms', outcomeLabel(lang, a.outcome), a.ms))
-                + (a.detail ? ' (' + note(lang, maskText(a.detail)) + ')' : '') })),
+                + (a.skippedReason ? t(lang, 'why_skipped', note(lang, a.skippedReason)) : t(lang, 'why_ms', outcomeLabel(lang, a.outcome), a.ms))
+                + (a.detail ? ' (' + note(lang, a.detail) + ')' : '') })),
             { kind: 'line', text: attempt.chosen ? t(lang, 'why_chosen', nameOf(attempt.chosen)) : t(lang, 'why_none_chosen') },
-            ...(open ? [{ kind: 'line', text: (open.ok ? t(lang, 'why_open_ok', open.ms) : t(lang, 'why_open_failed', open.ms, maskText(open.error || '?')))
+            ...(open ? [{ kind: 'line', text: (open.ok ? t(lang, 'why_open_ok', open.ms) : t(lang, 'why_open_failed', open.ms, localizeError(lang, open.error || '?')))
                 + (open.httpStatus ? ' · ' + t(lang, 'why_http', open.httpStatus) : '') }] : []),
             ...(attempt.announced ? [{ kind: 'line', text: t(lang, 'why_announced', attempt.announced) }] : []),
             ...(attempt.sourceQuality && attempt.chosen ? [{ kind: 'line', text: t(lang, 'why_ext_quality', attempt.sourceQuality, nameOf(attempt.chosen)) }] : []),
             ...(seen ? [{ kind: 'line', text: t(lang, 'why_detected', seen) }] : []),
-            ...(attempt.fallback ? [{ kind: 'muted', text: t(lang, 'why_fallback', note(lang, maskText(attempt.fallback))) }] : []),
-            ...(attempt.error ? [{ kind: 'muted', text: t(lang, 'why_error', maskText(attempt.error)) }] : []),
+            ...(attempt.fallback ? [{ kind: 'muted', text: t(lang, 'why_fallback', note(lang, attempt.fallback)) }] : []),
+            ...(attempt.error ? [{ kind: 'muted', text: t(lang, 'why_error', localizeError(lang, attempt.error)) }] : []),
         ];
     }
 
@@ -512,11 +793,11 @@ const Model = (() => {
     const updateMessage = (lang, result) => t(lang, UPDATE_RESULTS[result] || 'check_failed', result);
     /** The extension's state line: off (and why), inactive, set aside, waiting to sign in, its last error, or running. */
     function statusLine(lang, extension) {
-        if (!extension.enabled) return { text: extension.disabledReason ? t(lang, 'status_turned_off', extension.disabledReason) : t(lang, 'status_off'), ok: false };
-        if (extension.status && !extension.status.live) return { text: t(lang, 'status_inactive', extension.status.detail || extension.status.state), ok: false };
-        if (extension.cooldown) return { text: t(lang, 'status_cooldown', extension.cooldown), ok: false };
-        if (extension.signIn) return { text: t(lang, 'status_sign_in', extension.signIn), ok: false };
-        if (extension.error) return { text: t(lang, 'status_error', extension.error), ok: false };
+        if (!extension.enabled) return { text: extension.disabledReason ? t(lang, 'status_turned_off', localizeDetail(lang, extension.disabledReason)) : t(lang, 'status_off'), ok: false };
+        if (extension.status && !extension.status.live) return { text: t(lang, 'status_inactive', localizeDetail(lang, extension.status.detail || extension.status.state)), ok: false };
+        if (extension.cooldown) return { text: t(lang, 'status_cooldown', localizeDetail(lang, extension.cooldown)), ok: false };
+        if (extension.signIn) return { text: t(lang, 'status_sign_in', maskText(extension.signIn)), ok: false };
+        if (extension.error) return { text: t(lang, 'status_error', localizeError(lang, extension.error)), ok: false };
         return { text: t(lang, extension.running ? 'status_running' : 'status_idle'), ok: true };
     }
 
@@ -528,9 +809,10 @@ const Model = (() => {
      */
     function settingFields(extension) {
         return extension.settings.map(s => {
+            const def = s.type === 'toggle' ? s.default === true : (s.type === 'secret' ? '' : (s.default ?? ''));
             const value = s.type === 'secret' ? '' : s.set && s.value !== null && s.value !== undefined ? s.value : s.default;
             return { key: s.key, type: s.type, label: s.label, description: s.description, options: s.options, set: s.set,
-                value: s.type === 'toggle' ? value === true : value ?? '',
+                default: def, value: s.type === 'toggle' ? value === true : value ?? '',
                 mode: s.type === 'button' ? 'press' : EDITABLE.includes(s.type) && (s.type !== 'choice' || s.options.length > 0) ? 'edit' : 'show' };
         });
     }
@@ -610,8 +892,8 @@ const Model = (() => {
     }
     const httpsOnly = value => /^https:\/\/[^\s"'<>]+$/.test(String(value || '')) ? value : null;
 
-    return { POLICY, STRINGS, language, t, maskText, qualityLabel, sourceLine, missReason, detectedLabel, shouldAsk, onAnswer, handoverStep,
-        refused, previousAction, volumeFor, aheadFresh, mediaPath, dashPlan, dashNext, dashDetected, trackInfo, trackHex, isrcFrom, outcomeLabel, note, attemptLines, actionLabel, consent,
+    return { POLICY, STRINGS, language, t, maskText, qualityLabel, playbarLine, playbarTitle, sourceLine, classifyAsk, missReason, missShortLabel, missAction, detectedLabel, shouldAsk, onAnswer, handoverStep,
+        refused, previousAction, volumeFor, aheadFresh, mediaPath, dashPlan, dashNext, dashDetected, trackInfo, trackHex, isrcFrom, outcomeLabel, localizeDetail, localizeError, note, attemptLines, actionLabel, consent,
         keepChoices, changeLine, updateMessage, statusLine, settingFields, settingValues, orderMove, errorKey, clock,
         CATEGORIES, storeMatches, storeView, ratingLine, authorLine, incompatibleLine, storeButton, downloadsRepo, updateCount, httpsOnly };
 })();
@@ -636,6 +918,8 @@ function create(host, options = {}) {
     let handover = null, detected = '', clockShown = false, dragging = false, aheadFor = null, state = null, stateAt = 0, lead = null;
     // The DASH feed of the answer loaded (null for a plain address); a failure is handled once per load.
     let dash = null, failing = false;
+    // Single-flight gate for manual scans and source picks, plus live scan / switching state.
+    let sourceBusy = false, scanSeq = 0, activeScan = null, manualSwitching = false, lastScanDone = null, currentAttemptId = null;
     const ahead = new Map(), names = new Map();
 
     const remote = () => Spicetify.Platform?.ConnectAPI?.state?.activeDevice?.isLocal === false;
@@ -644,6 +928,7 @@ function create(host, options = {}) {
     const enginePause = () => originals.pause.call(Player);
     const owning = () => mode === 'extension' && !linkBusy();
     const extSeconds = () => Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    const currentPos = () => { const cur = extSeconds(); return cur > 0 ? cur : (startAt ?? 0); };
     const extDuration = () => Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (song?.track.durationMs || 0) / 1000;
 
     async function call(method, path, body, timeoutMs = 20000, signal) {
@@ -710,15 +995,26 @@ function create(host, options = {}) {
         try { isrc = await catalogIsrc(track.id); } catch { isrcs.delete(track.id); }
         return isrc ? { ...track, isrc } : track;
     }
-    const note = body => song && quiet(call('POST', '/ext/attempts/note', { trackId: song.track.id, ...body }, 8000));
-    const playingInfo = () => mode === 'extension' && answer ? { extension: answer.extension, name: answer.name || names.get(answer.extension),
-        stream: answer.stream, temporary: !!lead } : { temporary: !!lead, miss: miss && miss.uri === song?.uri ? miss.reason : null };
+    const attemptIdOf = value => Number.isInteger(value?.attempt?.id) && value.attempt.id > 0 ? value.attempt.id : null;
+    const note = (body, targetAttemptId = currentAttemptId) => song && quiet(call('POST', '/ext/attempts/note', {
+        trackId: song.track.id,
+        ...(Number.isInteger(targetAttemptId) && targetAttemptId > 0 ? { attemptId: targetAttemptId } : {}),
+        ...body,
+    }, 8000));
+    const playingInfo = () => {
+        const scanning = activeScan && activeScan.uri === song?.uri ? { completed: activeScan.completed, total: activeScan.total } : null;
+        const switching = mode === 'pending' && answer ? { extension: answer.extension, name: answer.name || names.get(answer.extension) || answer.extension } : null;
+        if (mode === 'extension' && answer) {
+            return { extension: answer.extension, name: answer.name || names.get(answer.extension), stream: answer.stream, temporary: !!lead, scanning };
+        }
+        return { temporary: !!lead, miss: miss && miss.uri === song?.uri ? miss.reason : null, scanning, switching, manualSwitch: manualSwitching };
+    };
 
     // ── Audio element ──
     function syncVolume() { audio.volume = Model.volumeFor(Player.getVolume?.(), !!Player.getMute?.()); }
     function load(next, { at = 0, play = false, silent = false } = {}) {
         closeDash(); failing = false;
-        answer = next; opened = false; detected = ''; openedAt = performance.now(); startAt = at;
+        answer = next; currentAttemptId = attemptIdOf(next); opened = false; detected = ''; openedAt = performance.now(); startAt = at;
         audio.muted = silent; syncVolume();
         const plan = Model.dashPlan(next.stream);
         if (plan) { dash = openDash(plan, Model.mediaPath(next), at); audio.src = dash.url; }
@@ -861,40 +1157,66 @@ function create(host, options = {}) {
     async function failed(reason, httpStatus, askAgain = true) {
         if (mode === 'spotify' || !answer || !song || failing) return;
         failing = true;
-        const current = song, at = mode === 'extension' ? extSeconds() : null, ms = Math.round(performance.now() - openedAt);
+        const current = song, at = mode === 'extension' ? currentPos() : null, ms = Math.round(performance.now() - openedAt);
+        const failedAttemptId = currentAttemptId;
         const error = reason || 'media ' + (MEDIA_ERRORS[audio.error?.code] || 'error');
         const probe = dash || httpStatus !== undefined ? { status: httpStatus } : await probeMedia(Model.mediaPath(answer));
-        if (song !== current) return;
-        note({ open: { ok: false, ms, error, ...(probe.status ? { httpStatus: probe.status } : {}) } });
+        if (disposed || song !== current || mode === 'spotify' || remote() || linkBusy()) { if (song === current) failing = false; return; }
+        note({ open: { ok: false, ms, error, ...(probe.status ? { httpStatus: probe.status } : {}) } }, failedAttemptId);
+        let retryResult = null;
         // Refused (401, 403, 404, 410) or any other media failure: the source is asked once more.
         if (!retried && askAgain) {
             retried = true;
             const { status, value } = await quiet(call('POST', '/ext/audio/again', { track: await withIsrc(current.track) }, P.lookupTimeoutMs));
-            if (song !== current) return;
+            if (disposed || song !== current || mode === 'spotify' || remote() || linkBusy()) { if (song === current) failing = false; return; }
+            retryResult = { status, value };
             if (status === 200 && value.found && playable(value)) {
+                if (value.name && value.extension) names.set(value.extension, value.name);
                 if (mode === 'pending' || at === null) startHandover(value);
-                else load(value, { at, play: intent });
+                else { load(value, { at, play: intent }); render(); }
                 return;
             }
         }
-        giveBack(at, error);
+        const failReason = (retryResult?.status === 200 && retryResult.value?.attempt
+            ? Model.missReason(retryResult.value.attempt, { playable: retryResult.value.found ? playable(retryResult.value) : undefined, scanReason: retryResult.value.reason }) : null)
+            || (Model.refused(probe.status) ? 'miss_stream_refused' : 'miss_stream_open_failed');
+        miss = { uri: current.uri, reason: failReason };
+        const wasManual = manualSwitching;
+        manualSwitching = false;
+        giveBack(at, error, failedAttemptId);
+        if (wasManual && !detailsBox?.isConnected) Spicetify.showNotification?.(t(failReason), true);
     }
     /** Spotify plays the song again, at [at] seconds when the extension had played it. */
-    function giveBack(at, error) {
-        const wasOwning = mode === 'extension';
+    function giveBack(at, error, targetAttemptId = currentAttemptId) {
+        const wasOwning = mode === 'extension', prevExt = answer?.extension || null;
+        if (lastScanDone && song && lastScanDone.uri === song.uri) {
+            lastScanDone.switchedToId = null;
+            if (error) {
+                lastScanDone.failedExtensionId = prevExt || lastScanDone.failedExtensionId || null;
+                lastScanDone.failedError = error;
+                lastScanDone.summaryReason = (miss && miss.uri === song.uri ? miss.reason : null) || lastScanDone.summaryReason || 'miss_stream_open_failed';
+            } else {
+                lastScanDone.failedExtensionId = null;
+                lastScanDone.failedError = null;
+            }
+        }
         stopExtension();
         if (wasOwning && at !== null) { originals.seek.call(Player, Math.round(at * 1000)); if (intent) originals.play.call(Player); }
-        note({ fallback: 'Spotify', ...(error ? { error } : {}) });
+        note({ fallback: 'Spotify', ...(error ? { error } : {}) }, targetAttemptId);
         render();
     }
     function stopExtension() {
         clearTimeout(handover?.timer); clearTimeout(handover?.deadline); handover = null;
-        clearAudio(); mode = 'spotify'; answer = null; restoreBar(); showClock();
+        manualSwitching = false;
+        if (lastScanDone && song && lastScanDone.uri === song.uri) lastScanDone.switchedToId = null;
+        clearAudio(); mode = 'spotify'; answer = null; currentAttemptId = null; restoreBar(); showClock();
     }
 
     // ── Switching ──
     function startNow(next) {
-        mode = 'extension'; retried = false;
+        clearTimeout(handover?.timer); clearTimeout(handover?.deadline); handover = null;
+        manualSwitching = false;
+        mode = 'extension'; retried = false; miss = null;
         enginePause(); transitionUntil = now() + P.transitionMs; pinUntil = transitionUntil;
         load(next, { at: engineProgress() / 1000, play: intent });
         render();
@@ -905,14 +1227,27 @@ function create(host, options = {}) {
         const current = song;
         handover = { seeks: 0, timer: null, deadline: setTimeout(() => {
             if (song !== current || mode !== 'pending') return;
+            const wasManual = manualSwitching, timedOutExt = answer?.extension || null;
             note({ open: { ok: false, ms: P.handoverMs, error: 'not ready in time' }, fallback: 'Spotify' });
-            stopExtension(); render();
+            miss = { uri: current.uri, reason: 'miss_stream_open_failed' };
+            if (lastScanDone && lastScanDone.uri === current.uri) {
+                lastScanDone.switchedToId = null;
+                lastScanDone.failedExtensionId = timedOutExt;
+                lastScanDone.failedError = 'not ready in time';
+                lastScanDone.summaryReason = 'miss_stream_open_failed';
+            }
+            stopExtension();
+            if (wasManual && !detailsBox?.isConnected) Spicetify.showNotification?.(t('miss_stream_open_failed'), true);
+            render();
         }, P.handoverMs) };
         load(next, { at: engineProgress() / 1000 + P.handoverLeadSec, play: true, silent: true });
+        render();
     }
     function handoverTick() {
-        if (mode !== 'pending' || !handover || handover.timer || audio.paused || audio.readyState < 3) return;
-        if (!enginePlaying()) { commit(false); return; }
+        if (mode !== 'pending' || !handover) return;
+        if (!enginePlaying()) { clearTimeout(handover.timer); handover.timer = null; commit(false); return; }
+        if (handover.timer) return;
+        if (audio.paused || audio.readyState < 3) return;
         const step = Model.handoverStep(extSeconds(), engineProgress() / 1000, handover.seeks);
         if (step.action === 'commit') commit(true);
         else if (step.action === 'seek') { handover.seeks++; audio.currentTime = step.to; }
@@ -920,19 +1255,29 @@ function create(host, options = {}) {
     }
     /** The engine stops and the extension audio is heard, in the same task. */
     function commit(playing) {
-        clearTimeout(handover?.deadline); handover = null;
-        if (!playing) { audio.pause(); audio.currentTime = engineProgress() / 1000; }
-        enginePause(); intent = playing; mode = 'extension';
+        clearTimeout(handover?.timer); clearTimeout(handover?.deadline); handover = null;
+        const wasManual = manualSwitching; manualSwitching = false;
+        if (!playing) {
+            const target = engineProgress() / 1000;
+            if (startAt !== null) startAt = target;
+            audio.pause(); audio.currentTime = target;
+        }
+        enginePause(); intent = playing; mode = 'extension'; miss = null;
         transitionUntil = now() + P.transitionMs; pinUntil = transitionUntil;
         syncVolume(); audio.muted = false;
         updateBar();
         render();
+        if (wasManual && !detailsBox?.isConnected) Spicetify.showNotification?.(t('toast_switched', answer?.name || names.get(answer?.extension) || answer?.extension));
     }
 
     async function onSong() {
         if (disposed) return;
         const resume = mode === 'extension' ? intent : null;
         epoch++; lookup?.abort(); lookup = null;
+        cancelActiveScan(false);
+        sourceBusy = false; scanSeq++;
+        lastScanDone = null; miss = null;
+        searchMessage.textContent = ''; pickMessage.textContent = '';
         if (mode !== 'spotify') stopExtension();
         const mine = epoch, item = Player.data?.item, track = Model.trackInfo(item);
         seenUri = seenKey();
@@ -942,7 +1287,7 @@ function create(host, options = {}) {
         const keepPlaying = () => { if (resume && mine === epoch && mode === 'spotify' && !enginePlaying()) originals.play.call(Player); };
         render();
         const reason = Model.shouldAsk({ uri: item?.uri, remote: remote(), linkBusy: linkBusy(), state: await readState() });
-        if (mine !== epoch) return;
+        if (mine !== epoch || sourceBusy || activeScan) return;
         if (reason !== 'ask') { setTimeout(keepPlaying, 400); return; }
         intent = resume ?? enginePlaying();
         const kept = ahead.get(track.id);
@@ -951,27 +1296,31 @@ function create(host, options = {}) {
         setTimeout(keepPlaying, 400);
         const controller = new AbortController(); lookup = controller;
         const asked = await withIsrc(track);
-        if (mine !== epoch || controller.signal.aborted) return;
+        if (mine !== epoch || controller.signal.aborted || sourceBusy || activeScan) { if (lookup === controller) lookup = null; return; }
         const { status, value } = await quiet(call('POST', '/ext/audio', { track: asked }, P.lookupTimeoutMs, controller.signal));
-        if (mine !== epoch || controller.signal.aborted) return;
+        if (mine !== epoch || controller.signal.aborted || sourceBusy || activeScan) { if (lookup === controller) lookup = null; return; }
         lookup = null;
-        // Why it stays with Spotify, shown on the line: people read "not found" as a fault when the source only has encrypted audio.
-        miss = status === 200 && !value.found ? { uri: song.uri, reason: Model.missReason(value.attempt) } : null;
+        // Why it stays with Spotify, shown in the tooltip/details: people read "not found" as a fault when the source only has encrypted audio.
+        const canPlay = status === 200 && !!value.found && playable(value);
         if (status === 200 && value.name && value.extension) names.set(value.extension, value.name);
+        if (status === 503 || status === 0) miss = { uri: song.uri, reason: 'miss_runner_unavailable' };
+        else if (status === 200 && (!value.found || !canPlay)) {
+            miss = { uri: song.uri, reason: Model.missReason(value.attempt, { playable: value.found ? canPlay : undefined, scanReason: value.reason }) };
+        } else miss = null;
         const playing = enginePlaying();
-        const decision = Model.onAnswer({ found: status === 200 && !!value.found && playable(value), sinceSongMs: now() - song.startedAt, known: false, playing });
-        if (remote() || linkBusy()) return;
+        const decision = Model.onAnswer({ found: canPlay, sinceSongMs: now() - song.startedAt, known: false, playing });
+        if (remote() || linkBusy() || sourceBusy || activeScan) return;
         if (decision === 'start') {
             // Paused now: by the user (it stays paused), or Spotify did not start after the extension's song (it plays on).
             if (resume !== true) intent = false;
             startNow(value);
         } else if (decision === 'handover') startHandover(value);
-        else if (decision === 'late') note({ fallback: 'Spotify', error: 'answered after ' + Math.round((now() - song.startedAt) / 1000) + ' s' });
-        else if (status === 200 && value.found && Model.mediaPath(value)) note({ fallback: 'Spotify', error: 'this player does not play ' + value.stream.dash?.mime });
+        else if (decision === 'late') note({ fallback: 'Spotify', error: 'answered after ' + Math.round((now() - song.startedAt) / 1000) + ' s' }, attemptIdOf(value));
+        else if (status === 200 && value.found && Model.mediaPath(value)) note({ fallback: 'Spotify', error: 'this player does not play ' + value.stream.dash?.mime }, attemptIdOf(value));
         render();
     }
     function maybeAhead() {
-        if (!song || aheadFor === song.uri || !state?.audio || remote() || linkBusy()) return;
+        if (sourceBusy || activeScan || !song || aheadFor === song.uri || !state?.audio || remote() || linkBusy()) return;
         const position = mode === 'extension' ? extSeconds() * 1000 : engineProgress();
         if (position < P.aheadAtMs) return;
         aheadFor = song.uri;
@@ -1031,7 +1380,7 @@ function create(host, options = {}) {
     function unwrapPlayer() {
         // Only where this wrapping is still in place: the link layer may have given the object its own controls back already.
         Object.entries(originals).forEach(([name, original]) => { if (Player[name] === wrappers[name]) Player[name] = original; delete originals[name]; delete wrappers[name]; });
-        Player.removeEventListener?.('songchange', songChanged); Player.removeEventListener?.('onplaypause', guardEngine);
+        Player.removeEventListener?.('songchange', songChanged); Player.removeEventListener?.('onplaypause', onPlayPause);
     }
     /** Moves the wrapped controls and the listeners to the Player Spicetify now has, then looks at its song. */
     function bindPlayer() {
@@ -1153,29 +1502,39 @@ function create(host, options = {}) {
         doc.addEventListener(name, fn, true); listeners.push(() => doc.removeEventListener(name, fn, true));
     });
     function songChanged() { void onSong(); }
-    function listenPlayer() { Player.addEventListener?.('songchange', songChanged); Player.addEventListener?.('onplaypause', guardEngine); }
+    function onPlayPause() { guardEngine(); handoverTick(); }
+    function listenPlayer() { Player.addEventListener?.('songchange', songChanged); Player.addEventListener?.('onplaypause', onPlayPause); }
     listenPlayer();
 
     // ── Quality line, playback details and manager ──
     const style = doc.createElement('style');
     style.textContent = `
-        .hl-ext-line{background:none;border:0;padding:2px 6px;margin:0 6px 0 0;border-radius:4px;color:var(--text-subdued,#b3b3b3);font:11px/1.3 var(--encore-body-font-stack,system-ui);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;flex:0 1 auto}
-        .hl-ext-line:hover{color:var(--text-base,#fff)}.hl-ext-line[data-source=extension]{color:var(--text-bright-accent,#1ed760)}
+        .hl-ext-line{background:transparent;border:0;padding:2px 8px;margin:0 6px 0 0;border-radius:12px;color:var(--text-subdued,#b3b3b3);font:11px/1.35 var(--encore-body-font-stack,system-ui);max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;flex:0 1 auto;transition:background-color .15s,color .15s}
+        .hl-ext-line::after{content:' ›';opacity:.65}
+        .hl-ext-line:hover{background:#ffffff14;color:var(--text-base,#fff)}.hl-ext-line[data-source=extension]{color:var(--text-bright-accent,#1ed760)}.hl-ext-line[data-source=busy]{background:#ffffff12;color:var(--text-base,#fff)}
+        .hl-ext-line:focus-visible,.hl-ext button:focus-visible,.hl-ext input:focus-visible,.hl-ext select:focus-visible,.hl-ext summary:focus-visible,.hl-ext-store-row:focus-visible{outline:2px solid var(--text-bright-accent,#1ed760);outline-offset:2px}
         .hl-ext{display:grid;gap:14px;font:14px/1.45 var(--encore-body-font-stack,system-ui);color:var(--text-base,#fff)}
+        .hl-ext-sticky-head{position:sticky;top:0;z-index:1;display:grid;gap:8px;padding:8px 0 10px;background:var(--background-elevated-base,#282828);border-bottom:1px solid #ffffff1a}
         .hl-ext h3{margin:6px 0 2px;font-size:16px}.hl-ext h4{margin:4px 0 0;font-size:14px}.hl-ext p{margin:0}.hl-ext-muted{color:var(--text-subdued,#b3b3b3)}.hl-ext-green{color:var(--text-bright-accent,#1ed760)}
         .hl-ext-warn{color:var(--text-warning,#ffa42b)}.hl-ext-card{display:grid;gap:8px;padding:12px;border-radius:8px;background:var(--background-elevated-base,#242424)}
+        .hl-ext-banner{display:grid;gap:8px;padding:12px;border-radius:8px;background:#ffffff0d;border-left:3px solid var(--text-warning,#ffa42b)}
+        .hl-ext-banner[data-tone=info]{border-left-color:var(--text-bright-accent,#1ed760)}
+        .hl-ext-scan-card{display:grid;gap:6px;padding:10px 12px;border-radius:8px;background:#ffffff08}
+        .hl-ext-highlight{box-shadow:0 0 0 2px var(--text-bright-accent,#1ed760)}
+        .hl-ext-diag{border-radius:8px;background:#ffffff06;padding:8px 12px}.hl-ext-diag>summary{cursor:pointer;color:var(--text-subdued,#b3b3b3);font-size:13px}
+        .hl-ext-diag-body{display:grid;gap:4px;margin-top:8px}
         .hl-ext-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hl-ext-row>.hl-ext-grow{flex:1;min-width:160px}
-        .hl-ext button{background:transparent;color:var(--text-base,#fff);border:1px solid #ffffff50;border-radius:20px;padding:6px 14px;cursor:pointer;font:inherit}
+        .hl-ext button{background:transparent;color:var(--text-base,#fff);border:1px solid #ffffff50;border-radius:20px;padding:6px 14px;min-height:32px;cursor:pointer;font:inherit}
         .hl-ext button:hover{border-color:#fff}.hl-ext button:disabled{opacity:.45;cursor:default}.hl-ext button.hl-ext-primary{background:var(--background-base-accent,#1ed760);color:#000;border-color:transparent;font-weight:700}
-        .hl-ext button.hl-ext-choice{border-radius:6px;text-align:left;display:flex;justify-content:space-between;gap:8px;width:100%}
-        .hl-ext button.hl-ext-choice[aria-pressed=true]{border-color:var(--text-bright-accent,#1ed760)}
+        .hl-ext button.hl-ext-choice{border-radius:6px;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:40px}
+        .hl-ext button.hl-ext-choice[aria-pressed=true]{border-color:var(--text-bright-accent,#1ed760);background:#1ed76014}
         .hl-ext input[type=text],.hl-ext input[type=password],.hl-ext input[type=number],.hl-ext input[type=url],.hl-ext select{background:#2a2a2a;color:#fff;border:1px solid #777;border-radius:4px;padding:8px;font:inherit;min-width:0}
         .hl-ext-action{padding:6px 8px;border-left:3px solid transparent}.hl-ext-action[data-critical=true]{border-left-color:var(--text-warning,#ffa42b)}
         .hl-ext img.hl-ext-icon{width:36px;height:36px;border-radius:6px;object-fit:cover}
         .hl-ext button.hl-ext-tab[aria-pressed=true],.hl-ext button.hl-ext-chip[aria-pressed=true]{background:#fff;color:#000;border-color:#fff}
         .hl-ext button.hl-ext-chip{padding:4px 12px;font-size:13px}.hl-ext button.hl-ext-text-button{border:0;padding:4px 0;color:var(--text-bright-accent,#1ed760);justify-self:start}
         .hl-ext input.hl-ext-search{width:100%;box-sizing:border-box}.hl-ext-store-section{display:grid;gap:4px}
-        .hl-ext-store-row{padding:8px;border-radius:6px;cursor:pointer;flex-wrap:nowrap}.hl-ext-store-row:hover{background:#ffffff12}
+        .hl-ext-store-row{padding:8px;min-height:40px;border-radius:6px;cursor:pointer;flex-wrap:nowrap}.hl-ext-store-row:hover{background:#ffffff12}
         .hl-ext-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#2a2a2a;color:var(--text-subdued,#b3b3b3)}
         .hl-ext-pill-accent{background:#1ed76030;color:var(--text-bright-accent,#1ed760)}.hl-ext-pill-warn{background:#ffa42b26;color:var(--text-warning,#ffa42b)}
         .hl-ext-mono{font-family:ui-monospace,Consolas,monospace;font-size:11px;word-break:break-all}.hl-ext-small{font-size:12px}.hl-ext-label{min-width:150px}
@@ -1184,26 +1543,39 @@ function create(host, options = {}) {
     const el = (tag, text, className) => { const node = doc.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node; };
     const button = (text, action, className) => {
         const node = el('button', text, className); node.type = 'button';
-        node.onclick = () => { Promise.resolve().then(action).catch(error => Spicetify.showNotification?.(t('error_other', error?.message || error), true)); };
+        node.onclick = () => { Promise.resolve().then(action).catch(error => Spicetify.showNotification?.(t('error_other', Model.maskText(error?.message || error)), true)); };
         return node;
     };
+    const rememberFocus = box => {
+        const active = doc.activeElement;
+        return active && box?.contains?.(active) ? active.dataset?.focusKey || null : null;
+    };
+    const restoreFocus = (box, key) => {
+        if (!key || !box) return;
+        const target = [...box.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === key);
+        target?.focus?.();
+    };
     const line = el('button', '', 'hl-ext-line');
+    line.type = 'button';
     line.dataset.testid = 'hangul-extension-quality';
     line.onclick = () => { void openDetails(); };
     function renderLine() {
         const installed = !!state?.installed, show = installed && !remote() && !!song && !linkBusy();
         line.hidden = !show;
         if (!show) return;
-        const text = Model.sourceLine(lang, playingInfo());
-        if (line.textContent !== text) { line.textContent = text; line.title = t('details_title') + ': ' + text; }
-        line.dataset.source = mode === 'extension' ? 'extension' : 'spotify';
+        const info = playingInfo();
+        const text = Model.playbarLine(lang, info);
+        const title = Model.playbarTitle(lang, info);
+        if (line.textContent !== text) line.textContent = text;
+        if (line.title !== title) line.title = title;
+        line.dataset.source = info.scanning || (info.switching && info.manualSwitch) ? 'busy' : mode === 'extension' ? 'extension' : 'spotify';
         if (line.isConnected) return;
         // At the start of the playbar's right-hand controls, before the volume.
         const bar = doc.querySelector('[data-testid="now-playing-bar"]');
         const anchor = ['[data-testid="volume-bar"]', '[data-testid="control-button-queue"]', '[data-testid="lyrics-button"]'].map(selector => bar?.querySelector(selector)).find(Boolean);
         anchor?.parentElement?.insertBefore(line, anchor.parentElement.firstChild);
     }
-    let detailsBox = null;
+    let detailsBox = null, detailsScanHost = null, detailsAttempt = null;
     // A press redraws the box (replaceChildren), and Spotify's modal then takes the click, whose button is gone, for one
     // outside it and closes: clicks stop at the box. Links still bubble, for Spotify's own link handling.
     const keepInside = event => { if (!event.target.closest?.('a')) event.stopPropagation(); };
@@ -1211,10 +1583,138 @@ function create(host, options = {}) {
 
     async function openDetails() {
         detailsBox = el('div', undefined, 'hl-ext');
+        detailsScanHost = null; detailsAttempt = null;
         detailsBox.addEventListener('click', keepInside);
         detailsBox.append(el('p', t('loading'), 'hl-ext-muted'));
         Spicetify.PopupModal.display({ title: t('details_title'), content: detailsBox, isLarge: true });
         await fillDetails(detailsBox);
+    }
+    function ctaButton(action, targetId) {
+        if (!action) return null;
+        if (action === 'openSettings') {
+            return button(t('cta_open_settings'), () => { Spicetify.PopupModal.hide(); void openManager({ focusExtensionId: targetId || undefined, openSettings: true }); });
+        }
+        if (action === 'enableExtension') {
+            return button(t('cta_enable_extension'), () => { Spicetify.PopupModal.hide(); void openManager({ focusExtensionId: targetId || undefined }); });
+        }
+        if (action === 'focusOrder') {
+            return button(t('cta_change_order'), () => { Spicetify.PopupModal.hide(); void openManager({ focusOrder: true }); });
+        }
+        if (action === 'openManager') {
+            return button(t('manage_open'), () => { Spicetify.PopupModal.hide(); void openManager(); });
+        }
+        return null;
+    }
+    function scanCards(items, attempt, nameOf) {
+        const list = [];
+        const sourceItems = items?.length ? items : (Array.isArray(attempt?.asked) ? attempt.asked.map(a => ({
+            id: a.extension, name: nameOf(a.extension),
+            state: a.outcome === 'found' ? 'ok' : a.outcome === 'skipped' ? 'skipped' : a.outcome === 'bug' ? 'failed' : 'failed',
+            outcome: a.outcome, detail: a.skippedReason || a.detail || null, ms: a.ms, chosen: attempt.chosen === a.extension,
+        })) : []);
+        const done = lastScanDone && lastScanDone.uri === song?.uri ? lastScanDone : null;
+        const openFailed = attempt?.open?.ok === false
+            || !!(attempt?.chosen && ((attempt?.error && String(attempt.error).trim())
+                || (attempt?.fallback && String(attempt.fallback).startsWith('Spotify'))));
+        const activeMiss = miss && miss.uri === song?.uri ? miss.reason : null;
+        const failSummary = (openFailed ? Model.missReason(attempt) : null)
+            || (activeMiss === 'miss_stream_refused' || activeMiss === 'miss_stream_open_failed' ? activeMiss : null)
+            || (done?.failedExtensionId ? (activeMiss || done.summaryReason || 'miss_stream_open_failed') : null)
+            || (done?.summaryReason === 'miss_stream_refused' || done?.summaryReason === 'miss_stream_open_failed' ? done.summaryReason : null);
+        const failedExtId = mode === 'spotify' && failSummary
+            ? (done?.failedExtensionId || attempt?.chosen || sourceItems.find(item => item.chosen)?.id || null)
+            : null;
+        const failedErrorText = attempt?.open?.ok === false && attempt.open.error
+            ? Model.localizeError(lang, attempt.open.error)
+            : (attempt?.error ? Model.localizeError(lang, attempt.error)
+                : (done?.failedError ? Model.localizeError(lang, done.failedError) : ''));
+        sourceItems.forEach(entry => {
+            const card = el('div', undefined, 'hl-ext-scan-card');
+            card.dataset.extensionId = entry.id;
+            const head = el('div', undefined, 'hl-ext-row');
+            const reason = Model.classifyAsk(entry);
+            const isConnected = mode === 'extension' && answer?.extension === entry.id;
+            const isSwitching = mode === 'pending' && answer?.extension === entry.id;
+            const isOpenFailure = mode === 'spotify' && !isConnected && !isSwitching && !!failSummary
+                && (failedExtId ? failedExtId === entry.id : (entry.chosen || attempt?.chosen === entry.id || entry.state === 'ok' || entry.outcome === 'found'));
+            let badgeText, badgeClass = '', detailText = '';
+            if (entry.state === 'pending') badgeText = t('scan_state_pending');
+            else if (entry.state === 'probing') badgeText = t('scan_state_probing');
+            else if (entry.state === 'checking') badgeText = t('scan_state_checking');
+            else if (isConnected) {
+                badgeText = t('scan_state_connected');
+                badgeClass = 'hl-ext-pill-accent';
+            } else if (isSwitching) {
+                badgeText = t('switching_to', entry.name || nameOf(entry.id));
+                badgeClass = 'hl-ext-pill-accent';
+            } else if (isOpenFailure) {
+                badgeText = Model.missShortLabel(lang, failSummary);
+                badgeClass = 'hl-ext-pill-warn';
+                detailText = failedErrorText || t(failSummary);
+            } else if (entry.state === 'ok' || entry.outcome === 'found') {
+                badgeText = t('scan_state_available'); badgeClass = 'hl-ext-pill-accent';
+            } else if (reason) {
+                badgeText = Model.missShortLabel(lang, reason);
+                badgeClass = ['miss_sign_in', 'miss_inactive', 'miss_limited', 'miss_cooldown', 'miss_extension_error', 'miss_server_down', 'miss_network'].includes(reason) ? 'hl-ext-pill-warn' : '';
+            } else if (entry.state === 'skipped') badgeText = t('scan_state_skipped');
+            else badgeText = t('scan_state_failed');
+            head.append(el('strong', entry.name || nameOf(entry.id), 'hl-ext-grow'), pill(badgeText, badgeClass));
+            card.append(head);
+            if (!detailText) detailText = entry.detail ? Model.note(lang, entry.detail) : (reason && reason !== 'miss_none' ? t(reason) : '');
+            if (detailText) card.append(el('p', detailText, 'hl-ext-muted hl-ext-small'));
+            const action = Model.missAction(isOpenFailure ? failSummary : reason);
+            const cta = ctaButton(action, entry.id);
+            if (cta) { const actRow = el('div', undefined, 'hl-ext-row'); actRow.append(cta); card.append(actRow); }
+            list.push(card);
+        });
+        return list;
+    }
+    function renderScanRegion(hostEl, current, attemptObj, nameOf) {
+        if (!hostEl) return;
+        const parts = [];
+        const live = activeScan && activeScan.uri === current?.uri ? activeScan : null;
+        const done = !live && lastScanDone && lastScanDone.uri === current?.uri ? lastScanDone : null;
+        if (live) {
+            const banner = el('div', undefined, 'hl-ext-banner');
+            banner.dataset.tone = 'info'; banner.setAttribute('role', 'status');
+            banner.append(el('p', live.total > 0 ? t('scan_progress', live.completed, live.total) : t('searching')));
+            parts.push(banner);
+        } else if (mode === 'pending' && answer) {
+            const banner = el('div', undefined, 'hl-ext-banner');
+            banner.dataset.tone = 'info'; banner.setAttribute('role', 'status');
+            banner.append(el('p', t('switching_to', answer.name || nameOf(answer.extension))));
+            parts.push(banner);
+        } else if (mode === 'spotify' && current) {
+            const summary = (miss && miss.uri === current.uri ? miss.reason : null)
+                || (done?.summaryReason)
+                || Model.missReason(attemptObj);
+            if (summary) {
+                const banner = el('div', undefined, 'hl-ext-banner');
+                banner.dataset.reason = summary;
+                const row = el('div', undefined, 'hl-ext-row');
+                row.append(pill(Model.missShortLabel(lang, summary), 'hl-ext-pill-warn'), el('span', t(summary), 'hl-ext-grow'));
+                banner.append(row);
+                const action = Model.missAction(summary);
+                const sourceList = done?.items?.length ? done.items : (Array.isArray(attemptObj?.asked) ? attemptObj.asked : []);
+                const match = sourceList.find(item => Model.classifyAsk(item) === summary);
+                const cta = ctaButton(action, match?.id || match?.extension);
+                if (cta) { const ctaRow = el('div', undefined, 'hl-ext-row'); ctaRow.append(cta); banner.append(ctaRow); }
+                parts.push(banner);
+            }
+        }
+        const cards = scanCards(live ? live.items : (done?.items?.length ? done.items : null), attemptObj, nameOf);
+        if (cards.length) parts.push(...cards);
+        hostEl.replaceChildren(...parts);
+    }
+    function updateDetailsScanProgress() {
+        renderLine();
+        if (!detailsBox?.isConnected || !detailsScanHost) return;
+        const nameOf = id => id === 'spotify' ? 'Spotify' : names.get(id) || id;
+        const live = activeScan && activeScan.uri === song?.uri ? activeScan : null;
+        if (live) {
+            searchMessage.textContent = live.total > 0 ? t('scan_progress', live.completed, live.total) : t('searching');
+        }
+        renderScanRegion(detailsScanHost, song, detailsAttempt, nameOf);
     }
     async function fillDetails(box) {
         const current = song;
@@ -1222,14 +1722,42 @@ function create(host, options = {}) {
             quiet(call('GET', '/ext/extensions', null, 8000)), quiet(call('GET', '/ext/session', null, 8000)),
             current ? quiet(call('GET', '/ext/attempts/latest?track=' + encodeURIComponent(current.track.id), null, 8000)) : Promise.resolve({ status: 0, value: null })]);
         if (box !== detailsBox || song !== current) return;
+        const focused = rememberFocus(box);
         if (extensions.status === 200) extensions.value.extensions.forEach(e => names.set(e.id, e.name));
         if (session.status === 200) lead = session.value.source;
         const nameOf = id => id === 'spotify' ? 'Spotify' : names.get(id) || id;
+        const attemptObj = attempt.status === 200 ? attempt.value.attempt : null;
+        detailsAttempt = attemptObj;
+        const sticky = el('div', undefined, 'hl-ext-sticky-head');
+        const info = playingInfo();
+        const headline = remote() ? t('other_device') : !current ? t('quality_unknown')
+            : mode === 'pending' && answer ? t('switching_to', answer.name || nameOf(answer.extension))
+            : t('quality_now', Model.sourceLine(lang, info));
+        sticky.append(el('p', headline, mode === 'extension' || mode === 'pending' ? 'hl-ext-green' : undefined));
+        const headActions = el('div', undefined, 'hl-ext-row');
+        if (current && !remote()) {
+            const scanBtn = button(t('search_again'), searchAgain, 'hl-ext-primary');
+            scanBtn.disabled = sourceBusy; scanBtn.dataset.focusKey = 'search-again';
+            headActions.append(scanBtn);
+            if (activeScan && activeScan.uri === current.uri) {
+                const cancelBtn = button(t('cancel'), () => cancelActiveScan(true));
+                cancelBtn.dataset.focusKey = 'cancel-scan';
+                headActions.append(cancelBtn);
+            }
+            headActions.append(searchMessage);
+        }
+        const manageBtn = button(t('manage_open'), () => { Spicetify.PopupModal.hide(); void openManager(); });
+        manageBtn.dataset.focusKey = 'manage-open';
+        headActions.append(manageBtn);
+        sticky.append(headActions);
+
         const quality = el('section'); quality.append(el('h3', t('quality_title')));
         if (remote()) quality.append(el('p', t('other_device'), 'hl-ext-muted'));
         else if (!current) quality.append(el('p', t('quality_unknown'), 'hl-ext-green'));
-        else {
-            quality.append(el('p', t('quality_now', Model.sourceLine(lang, playingInfo())), 'hl-ext-green'));
+        else if (mode === 'pending' && answer) {
+            quality.append(el('p', t('switching_to', answer.name || nameOf(answer.extension)), 'hl-ext-green'));
+        } else {
+            quality.append(el('p', t('quality_now', Model.sourceLine(lang, info)), 'hl-ext-green'));
             if (mode === 'extension') {
                 const announced = Model.qualityLabel(answer.stream);
                 if (announced) quality.append(el('p', t('announced', announced)));
@@ -1237,98 +1765,298 @@ function create(host, options = {}) {
             } else quality.append(el('p', t('quality_spotify'), 'hl-ext-muted'));
         }
         const picker = el('section'); picker.append(el('h3', t('source_title')), el('p', t('source_detail'), 'hl-ext-muted'));
-        if (session.status !== 200) picker.append(el('p', t(Model.errorKey(session.status, session.value), session.value.error || session.status), 'hl-ext-muted'));
+        if (session.status !== 200) picker.append(el('p', t(Model.errorKey(session.status, session.value), Model.maskText(session.value.error || session.status)), 'hl-ext-muted'));
         else if (session.value.choices.length <= 1) picker.append(el('p', t('source_none'), 'hl-ext-muted'));
         else {
             // The runner's choices: Spotify and the sources turned on, in the order they are asked now (the session pick first).
             const playingId = mode === 'extension' ? answer.extension : 'spotify';
             session.value.choices.forEach(id => {
                 const row = button('', () => pick(id), 'hl-ext-choice');
+                row.disabled = sourceBusy;
+                row.dataset.focusKey = 'pick-' + id;
                 row.setAttribute('aria-pressed', String(id === playingId));
                 row.append(el('span', nameOf(id)), el('span', [id === playingId ? t('source_playing') : '', id === lead ? t('source_tag') : ''].filter(Boolean).join(' · '), 'hl-ext-muted'));
                 picker.append(row);
             });
-            if (lead) picker.append(el('p', t('source_active', nameOf(lead)), 'hl-ext-muted'), button(t('source_reset'), backToOrder));
+            if (lead) {
+                const resetBtn = button(t('source_reset'), backToOrder);
+                resetBtn.disabled = sourceBusy; resetBtn.dataset.focusKey = 'source-reset';
+                picker.append(el('p', t('source_active', nameOf(lead)), 'hl-ext-muted'), resetBtn);
+            }
             picker.append(pickMessage);
         }
         const why = el('section'); why.append(el('h3', t('why_title')));
-        if (current && !remote()) {
-            const row = el('div', undefined, 'hl-ext-row');
-            row.append(button(t('search_again'), searchAgain, 'hl-ext-primary'), searchMessage);
-            why.append(row, el('p', t('search_again_detail'), 'hl-ext-muted'));
-        }
-        Model.attemptLines(lang, attempt.status === 200 ? attempt.value.attempt : null, Object.fromEntries(names), mode === 'extension' ? detected : null)
-            .forEach(item => why.append(item.kind === 'head' ? el('h4', item.text) : el('p', item.text, item.kind === 'muted' ? 'hl-ext-muted' : undefined)));
-        box.replaceChildren(quality, picker, why, el('div', undefined, 'hl-ext-row'));
-        box.lastChild.append(button(t('manage_open'), () => { Spicetify.PopupModal.hide(); void openManager(); }));
+        if (current && !remote()) why.append(el('p', t('search_again_detail'), 'hl-ext-muted'));
+        const scanHost = el('div', undefined, 'hl-ext');
+        detailsScanHost = scanHost;
+        renderScanRegion(scanHost, current, attemptObj, nameOf);
+        why.append(scanHost);
+        const diag = el('details', undefined, 'hl-ext-diag');
+        diag.append(el('summary', t('diag_summary')));
+        const diagBody = el('div', undefined, 'hl-ext-diag-body');
+        Model.attemptLines(lang, attemptObj, Object.fromEntries(names), mode === 'extension' ? detected : null)
+            .forEach(item => diagBody.append(item.kind === 'head' ? el('h4', item.text) : el('p', item.text, item.kind === 'muted' ? 'hl-ext-muted' : undefined)));
+        diag.append(diagBody);
+        why.append(diag);
+        box.replaceChildren(sticky, quality, picker, why);
+        restoreFocus(box, focused);
     }
     const pickMessage = el('p', '', 'hl-ext-muted');
+    pickMessage.setAttribute('role', 'status');
     async function pick(id) {
         const current = song;
-        if (!current) return;
-        const at = mode === 'extension' ? extSeconds() : null;
-        const { status, value } = await quiet(call('POST', '/ext/audio/pick', { track: await withIsrc(current.track), source: id }, P.lookupTimeoutMs));
-        if (song !== current) return;
-        ahead.clear();
-        if (status !== 200) { pickMessage.textContent = t(Model.errorKey(status, value), value.error || status); return; }
-        lead = id;
-        pickMessage.textContent = '';
-        if (value.reason === 'spotify-picked') { if (mode !== 'spotify') giveBack(at); }
-        else if (value.found && playable(value)) {
-            if (value.name) names.set(id, value.name);
-            retried = false;
-            // The song goes on where it played, from the source picked.
-            if (mode === 'extension') load(value, { at, play: intent });
-            else if (enginePlaying()) startHandover(value);
-            else { intent = false; startNow(value); }
-        } else pickMessage.textContent = t('source_missing', names.get(id) || id);
+        if (!current || sourceBusy) return;
+        if (remote()) { pickMessage.textContent = t('miss_remote'); render(); return; }
+        if (linkBusy()) { pickMessage.textContent = t('miss_link_busy'); render(); return; }
+        sourceBusy = true;
+        const mySeq = ++scanSeq;
+        lookup?.abort(); lookup = null;
+        searchMessage.textContent = '';
+        pickMessage.textContent = t('picking', id === 'spotify' ? 'Spotify' : (names.get(id) || id));
         render();
+        const at = mode === 'extension' ? currentPos() : null;
+        try {
+            const track = await withIsrc(current.track);
+            if (disposed || song !== current || mySeq !== scanSeq) return;
+            const { status, value } = await quiet(call('POST', '/ext/audio/pick', { track, source: id }, P.lookupTimeoutMs));
+            if (disposed || song !== current || mySeq !== scanSeq) return;
+            if (remote()) { pickMessage.textContent = t('miss_remote'); miss = { uri: current.uri, reason: 'miss_remote' }; return; }
+            if (linkBusy()) { pickMessage.textContent = t('miss_link_busy'); miss = { uri: current.uri, reason: 'miss_link_busy' }; return; }
+            ahead.clear();
+            if (status !== 200) {
+                pickMessage.textContent = t(Model.errorKey(status, value), Model.maskText(value.error || status));
+                if (status === 503 || status === 0) miss = { uri: current.uri, reason: 'miss_runner_unavailable' };
+                return;
+            }
+            lead = id;
+            pickMessage.textContent = '';
+            if (value.reason === 'spotify-picked') { manualSwitching = false; if (mode !== 'spotify') giveBack(at); }
+            else if (value.found && playable(value)) {
+                if (value.name) names.set(id, value.name);
+                miss = null; retried = false;
+                // The song goes on where it played, from the source picked.
+                if (mode === 'extension') { manualSwitching = false; load(value, { at, play: intent }); }
+                else if (enginePlaying()) { manualSwitching = true; startHandover(value); }
+                else { manualSwitching = false; intent = false; startNow(value); }
+            } else if (value.found && !playable(value)) {
+                note({ fallback: 'Spotify', error: value.stream?.dash?.mime ? 'this player does not play ' + value.stream.dash.mime : 'not playable' }, attemptIdOf(value));
+                miss = { uri: current.uri, reason: 'miss_stream_open_failed' };
+                pickMessage.textContent = t('miss_stream_open_failed');
+            } else {
+                const reason = Model.missReason(value.attempt, { scanReason: value.reason });
+                if (reason) miss = { uri: current.uri, reason };
+                pickMessage.textContent = t('source_missing', names.get(id) || id);
+            }
+        } finally {
+            if (mySeq === scanSeq) sourceBusy = false;
+            if (!disposed) render();
+        }
     }
     const searchMessage = el('span', '', 'hl-ext-muted');
-    /** "Search again": every source is asked anew for the song playing (its miss of a minute ago forgotten); a source found plays from where the song is. */
-    async function searchAgain() {
-        const current = song;
-        if (!current) return;
-        searchMessage.textContent = t('searching');
-        const at = mode === 'extension' ? extSeconds() : null;
-        const { status, value } = await quiet(call('POST', '/ext/audio/again', { track: await withIsrc(current.track), refresh: true }, P.lookupTimeoutMs));
-        if (song !== current) return;
-        if (status !== 200) { searchMessage.textContent = t(Model.errorKey(status, value), value.error || status); return; }
+    searchMessage.setAttribute('role', 'status');
+    const cancelServerScan = scan => {
+        if (!scan || typeof scan === 'string') return scan ? quiet(call('POST', '/ext/audio/scan/' + encodeURIComponent(scan) + '/cancel', {}, 5000)) : Promise.resolve();
+        if (!scan.scanId || scan.cancelSent) return Promise.resolve();
+        scan.cancelSent = true;
+        return quiet(call('POST', '/ext/audio/scan/' + encodeURIComponent(scan.scanId) + '/cancel', {}, 5000));
+    };
+    function cancelActiveScan(userInitiated = true) {
+        if (!activeScan) return;
+        const prev = activeScan;
+        activeScan = null;
+        clearTimeout(prev.pollTimer);
+        prev.controller.abort();
+        scanSeq++;
+        sourceBusy = false;
+        void cancelServerScan(prev);
+        if (userInitiated && song && prev.uri === song.uri) {
+            miss = { uri: song.uri, reason: 'miss_canceled' };
+            lastScanDone = { uri: song.uri, trackId: song.track.id, items: prev.items || [], summaryReason: 'miss_canceled', switchedToId: null, canceled: true };
+            searchMessage.textContent = t('scan_canceled');
+            render();
+        }
+    }
+    function waitPoll(ms, scan) {
+        return new Promise(resolve => {
+            if (scan.controller.signal.aborted) { resolve(false); return; }
+            const onAbort = () => { clearTimeout(scan.pollTimer); scan.pollTimer = null; resolve(false); };
+            scan.controller.signal.addEventListener('abort', onAbort, { once: true });
+            scan.pollTimer = setTimeout(() => {
+                scan.pollTimer = null;
+                scan.controller.signal.removeEventListener('abort', onAbort);
+                resolve(true);
+            }, ms);
+        });
+    }
+    function applyManualScanResult(current, status, value, scanItems) {
+        if (disposed || song !== current) return;
+        if (remote()) {
+            miss = { uri: current.uri, reason: 'miss_remote' };
+            lastScanDone = { uri: current.uri, trackId: current.track.id, items: scanItems || [], summaryReason: 'miss_remote', switchedToId: null, canceled: false };
+            searchMessage.textContent = t('miss_remote');
+            if (!detailsBox?.isConnected) Spicetify.showNotification?.(t('miss_remote'), true);
+            render(); return;
+        }
+        if (linkBusy()) {
+            miss = { uri: current.uri, reason: 'miss_link_busy' };
+            lastScanDone = { uri: current.uri, trackId: current.track.id, items: scanItems || [], summaryReason: 'miss_link_busy', switchedToId: null, canceled: false };
+            searchMessage.textContent = t('miss_link_busy');
+            if (!detailsBox?.isConnected) Spicetify.showNotification?.(t('miss_link_busy'), true);
+            render(); return;
+        }
+        if (status !== 200) {
+            const msg = t(Model.errorKey(status, value), Model.maskText(value?.error || status));
+            if (status === 503 || status === 0) miss = { uri: current.uri, reason: 'miss_runner_unavailable' };
+            searchMessage.textContent = msg;
+            if (!detailsBox?.isConnected) Spicetify.showNotification?.(msg, true);
+            render(); return;
+        }
         if (value.name && value.extension) names.set(value.extension, value.name);
         if (value.found && playable(value)) {
+            const at = mode === 'extension' ? currentPos() : null;
             miss = null; retried = false; searchMessage.textContent = '';
-            if (mode === 'extension') load(value, { at, play: intent });
-            else if (enginePlaying()) startHandover(value);
-            else { intent = false; startNow(value); }
+            lastScanDone = { uri: current.uri, trackId: current.track.id, items: scanItems || [], summaryReason: null, switchedToId: value.extension, canceled: false };
+            const label = value.name || names.get(value.extension) || value.extension;
+            if (mode === 'extension') {
+                manualSwitching = false; load(value, { at, play: intent });
+                if (!detailsBox?.isConnected) Spicetify.showNotification?.(t('toast_switched', label));
+            } else if (enginePlaying()) {
+                manualSwitching = true; startHandover(value);
+            } else {
+                manualSwitching = false; intent = false; startNow(value);
+                if (!detailsBox?.isConnected) Spicetify.showNotification?.(t('toast_switched', label));
+            }
         } else {
-            miss = { uri: current.uri, reason: Model.missReason(value.attempt) };
-            searchMessage.textContent = t('search_again_none', t(miss.reason || 'miss_none'));
+            let reason;
+            if (value.found && !playable(value)) {
+                note({ fallback: 'Spotify', error: value.stream?.dash?.mime ? 'this player does not play ' + value.stream.dash.mime : 'not playable' }, attemptIdOf(value));
+                reason = Model.missReason(value.attempt, { playable: false }) || 'miss_stream_open_failed';
+            } else {
+                const attemptForClassify = value.attempt || (scanItems?.length ? { asked: scanItems, chosen: null } : null);
+                reason = Model.missReason(attemptForClassify, { scanReason: value.reason }) || 'miss_none';
+            }
+            miss = { uri: current.uri, reason };
+            lastScanDone = { uri: current.uri, trackId: current.track.id, items: scanItems || [], summaryReason: reason, switchedToId: null, canceled: false };
+            const msg = t('search_again_none', t(reason));
+            searchMessage.textContent = msg;
+            if (!detailsBox?.isConnected) Spicetify.showNotification?.(msg, true);
         }
         render();
+    }
+    /** "Search again": async manual scan with 250ms polling & cancel, with automatic fallback to /ext/audio/again on legacy 404 runners. */
+    async function searchAgain() {
+        const current = song;
+        if (!current || sourceBusy) return;
+        if (remote()) { searchMessage.textContent = t('miss_remote'); render(); return; }
+        if (linkBusy()) { searchMessage.textContent = t('miss_link_busy'); render(); return; }
+        sourceBusy = true;
+        const mySeq = ++scanSeq;
+        lookup?.abort(); lookup = null;
+        pickMessage.textContent = '';
+        searchMessage.textContent = t('searching');
+        const controller = new AbortController();
+        const scan = { seq: mySeq, scanId: null, trackId: current.track.id, uri: current.uri, controller, pollTimer: null,
+            status: 'running', total: 0, completed: 0, items: [], fallback: false };
+        activeScan = scan;
+        render();
+        const finishIfMine = () => {
+            if (activeScan === scan) activeScan = null;
+            if (mySeq === scanSeq) sourceBusy = false;
+        };
+        const track = await withIsrc(current.track);
+        if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) { finishIfMine(); return; }
+        const started = await quiet(call('POST', '/ext/audio/scan', { track }, P.lookupTimeoutMs, controller.signal));
+        if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) {
+            if (started.status === 200 && started.value?.scanId) void cancelServerScan(started.value.scanId);
+            finishIfMine(); return;
+        }
+        // Legacy extensions-pc.jar without /v1/audio/scan returns 404: fall back cleanly to single-shot /ext/audio/again.
+        if (started.status === 404) {
+            scan.fallback = true;
+            const res = await quiet(call('POST', '/ext/audio/again', { track, refresh: true }, P.lookupTimeoutMs, controller.signal));
+            if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) { finishIfMine(); return; }
+            finishIfMine();
+            applyManualScanResult(current, res.status, res.value, null);
+            return;
+        }
+        if (started.status !== 200 || !started.value?.scanId) {
+            finishIfMine();
+            applyManualScanResult(current, started.status, started.value, null);
+            return;
+        }
+        let snap = started.value;
+        scan.scanId = snap.scanId;
+        scan.status = snap.status;
+        scan.total = Number(snap.total) || 0;
+        scan.completed = Number(snap.completed) || 0;
+        scan.items = Array.isArray(snap.items) ? snap.items : [];
+        if (scan.total > 0) searchMessage.textContent = t('scan_progress', scan.completed, scan.total);
+        updateDetailsScanProgress();
+        while (snap.status === 'running') {
+            const ok = await waitPoll(P.scanPollMs, scan);
+            if (!ok || disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) {
+                void cancelServerScan(scan);
+                finishIfMine(); return;
+            }
+            const polled = await quiet(call('GET', '/ext/audio/scan/' + encodeURIComponent(scan.scanId), null, 8000, controller.signal));
+            if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) {
+                void cancelServerScan(scan);
+                finishIfMine(); return;
+            }
+            if (polled.status !== 200) {
+                finishIfMine();
+                applyManualScanResult(current, polled.status, polled.value, scan.items);
+                return;
+            }
+            snap = polled.value;
+            scan.status = snap.status;
+            scan.total = Number(snap.total) || 0;
+            scan.completed = Number(snap.completed) || 0;
+            scan.items = Array.isArray(snap.items) ? snap.items : [];
+            if (snap.status === 'running') updateDetailsScanProgress();
+        }
+        const finalItems = Array.isArray(snap.items) ? snap.items : [];
+        finishIfMine();
+        if (snap.status === 'canceled') {
+            miss = { uri: current.uri, reason: 'miss_canceled' };
+            lastScanDone = { uri: current.uri, trackId: current.track.id, items: finalItems, summaryReason: 'miss_canceled', switchedToId: null, canceled: true };
+            searchMessage.textContent = t('scan_canceled');
+            render(); return;
+        }
+        const audioValue = snap.found && snap.audio ? snap.audio : { found: false, attempt: snap.attempt, reason: snap.reason };
+        applyManualScanResult(current, 200, audioValue, finalItems);
     }
     /** Back to the saved order: the runner asks nothing again, the song goes on from where it plays. */
     async function backToOrder() {
+        if (sourceBusy) return;
         const { status, value } = await quiet(call('POST', '/ext/session', { source: null }));
-        if (status !== 200) { pickMessage.textContent = t(Model.errorKey(status, value), value.error || status); return; }
+        if (status !== 200) { pickMessage.textContent = t(Model.errorKey(status, value), Model.maskText(value.error || status)); return; }
         lead = value.source; ahead.clear();
         render();
     }
 
     // ── Extension manager: the Store and Installed views, as the Android app's two tabs ──
     let managerBox = null, view = null, storeData = null, storeQuery = '', storeCategory = null, showAll = false, detail = null, storeForce = false;
+    let pendingFocus = null;
     const downloadCounts = new Map();
-    async function openManager() {
+    async function openManager(opts = {}) {
         managerBox = el('div', undefined, 'hl-ext');
         managerBox.addEventListener('click', keepInside);
-        view = null; detail = null;
+        pendingFocus = (opts && (opts.focusExtensionId || opts.focusOrder))
+            ? { focusExtensionId: opts.focusExtensionId || null, openSettings: !!opts.openSettings, focusOrder: !!opts.focusOrder }
+            : null;
+        view = pendingFocus ? 'installed' : null;
+        detail = null;
         Spicetify.PopupModal.display({ title: t('manage_title'), content: managerBox, isLarge: true });
         await fillManager();
     }
     const message = el('p', '', 'hl-ext-muted');
-    function showError(status, value) { message.textContent = t(Model.errorKey(status, value), value.error || status); }
+    message.setAttribute('role', 'status');
+    function showError(status, value) { message.textContent = t(Model.errorKey(status, value), Model.maskText(value.error || status)); }
     const extensionPath = (id, action) => '/ext/extensions/' + encodeURIComponent(id) + '/' + action;
     async function fillManager() {
         const box = managerBox;
+        const focused = rememberFocus(box);
         box.replaceChildren(el('p', t('loading'), 'hl-ext-muted'));
         const [extensions, order] = await Promise.all([quiet(call('GET', '/ext/extensions', null, 25000)), quiet(call('GET', '/ext/order', null, 25000))]);
         if (box !== managerBox) return;
@@ -1337,28 +2065,48 @@ function create(host, options = {}) {
         // As on Android: the Store first while nothing is installed, else the installed ones.
         if (view === null) view = list.length ? 'installed' : 'store';
         if (view === 'store') { await fillStore(box, list); return; }
+        const sticky = el('div', undefined, 'hl-ext-sticky-head');
+        sticky.append(tabs(list), message);
         const install = el('section', undefined, 'hl-ext-card');
         const address = el('input'); address.type = 'url'; address.placeholder = t('install_hint'); address.setAttribute('aria-label', t('install_title')); address.className = 'hl-ext-grow';
         const go = button(t('install_continue'), async () => {
             go.disabled = true; message.textContent = t('loading');
             const { status, value } = await quiet(call('POST', '/ext/install/preview', { url: address.value.trim() }, 120000)).finally(() => { go.disabled = false; });
-            if (status !== 200) { message.textContent = t('install_error', value.error || status); return; }
+            if (status !== 200) { message.textContent = t('install_error', Model.maskText(value.error || status)); return; }
             message.textContent = ''; showConsent(value);
         }, 'hl-ext-primary');
         const row = el('div', undefined, 'hl-ext-row'); row.append(address, go);
-        install.append(el('h3', t('install_title')), row, el('p', t('third_party'), 'hl-ext-muted'), message);
+        install.append(el('h3', t('install_title')), row, el('p', t('third_party'), 'hl-ext-muted'));
         const installed = el('section'); installed.append(el('h3', t('installed_title')));
-        if (extensions.status !== 200) installed.append(el('p', t(Model.errorKey(extensions.status, extensions.value), extensions.value.error || extensions.status), 'hl-ext-muted'));
+        if (extensions.status !== 200) installed.append(el('p', t(Model.errorKey(extensions.status, extensions.value), Model.maskText(extensions.value.error || extensions.status)), 'hl-ext-muted'));
         else if (!list.length) installed.append(el('p', t('none_installed'), 'hl-ext-muted'));
-        list.forEach(extension => installed.append(extensionCard(extension)));
-        box.replaceChildren(tabs(list), install, installed);
-        if (extensions.status === 200 && order.status === 200 && order.value.order.length > 1) box.append(orderCard(order.value.order, list));
+        const focusTarget = pendingFocus;
+        pendingFocus = null;
+        let highlightEl = null;
+        list.forEach(extension => {
+            const match = focusTarget?.focusExtensionId === extension.id;
+            const card = extensionCard(extension, { autoOpenSettings: match && focusTarget.openSettings });
+            if (match) { card.classList.add('hl-ext-highlight'); highlightEl = card; }
+            installed.append(card);
+        });
+        const parts = [sticky, install, installed];
+        if (extensions.status === 200 && order.status === 200 && order.value.order.length > 1) {
+            const oCard = orderCard(order.value.order, list);
+            if (focusTarget?.focusOrder) { oCard.classList.add('hl-ext-highlight'); highlightEl = oCard; }
+            parts.push(oCard);
+        }
+        box.replaceChildren(...parts);
+        if (highlightEl) {
+            highlightEl.scrollIntoView?.({ block: 'center' });
+            highlightEl.querySelector('input,select,button')?.focus?.();
+        } else restoreFocus(box, focused);
     }
     /** "Store" and "Installed", the latter with the number of updates waiting. */
     function tabs(list) {
         const row = el('div', undefined, 'hl-ext-row hl-ext-tabs'), updates = Model.updateCount(list, storeData);
         [['store', t('tab_store')], ['installed', updates ? t('tab_installed_updates', updates) : t('installed_title')]].forEach(([key, label]) => {
             const tab = button(label, () => { view = key; detail = null; message.textContent = ''; return fillManager(); }, 'hl-ext-tab');
+            tab.dataset.focusKey = 'tab-' + key;
             tab.setAttribute('aria-pressed', String(view === key));
             row.append(tab);
         });
@@ -1380,11 +2128,13 @@ function create(host, options = {}) {
         const { status, value } = await quiet(call('GET', '/ext/store' + (force ? '?force=1' : ''), null, 130000));
         if (box !== managerBox || view !== 'store') return;
         if (status === 200) storeData = value;
-        const head = [tabs(list), message];
-        if (status !== 200) { box.replaceChildren(...head, el('p', t(Model.errorKey(status, value), value.error || status), 'hl-ext-muted'), otherWays()); return; }
-        if (detail) { box.replaceChildren(...head, entryPage(detail)); return; }
+        const sticky = el('div', undefined, 'hl-ext-sticky-head');
+        sticky.append(tabs(list), message);
+        if (status !== 200) { box.replaceChildren(sticky, el('p', t(Model.errorKey(status, value), Model.maskText(value.error || status)), 'hl-ext-muted'), otherWays()); return; }
+        if (detail) { box.replaceChildren(sticky, entryPage(detail)); return; }
         const search = el('input'); search.type = 'text'; search.placeholder = t('store_search'); search.setAttribute('aria-label', t('store_search')); search.value = storeQuery; search.className = 'hl-ext-search';
         const chips = el('div', undefined, 'hl-ext-row hl-ext-chips'), body = el('div', undefined, 'hl-ext');
+        sticky.append(search, chips);
         const draw = () => {
             const shown = Model.storeView(storeData, { query: storeQuery, category: storeCategory, showAll });
             chips.replaceChildren(...[null, ...shown.categories].map(key => {
@@ -1396,7 +2146,7 @@ function create(host, options = {}) {
         };
         search.oninput = () => { storeQuery = search.value; draw(); };
         draw();
-        box.replaceChildren(...head, search, chips, body, otherWays());
+        box.replaceChildren(sticky, body, otherWays());
     }
     function storeSections(shown) {
         const parts = [];
@@ -1407,11 +2157,11 @@ function create(host, options = {}) {
         shown.repos.forEach(repo => {
             const section = el('section', undefined, 'hl-ext-store-section'), head = el('div', undefined, 'hl-ext-row'), info = el('div', undefined, 'hl-ext-grow');
             const title = el('div', undefined, 'hl-ext-row'); title.append(el('strong', repo.name), repo.official ? pill(t('store_official'), 'hl-ext-pill-accent') : pill(t('store_yours'), 'hl-ext-pill-warn'));
-            info.append(title, el('p', repo.url, 'hl-ext-muted hl-ext-mono'), el('p', t(repo.official ? 'store_official_note' : 'store_yours_note'), repo.official ? 'hl-ext-muted' : 'hl-ext-warn'));
+            info.append(title, el('p', Model.maskText(repo.url), 'hl-ext-muted hl-ext-mono'), el('p', t(repo.official ? 'store_official_note' : 'store_yours_note'), repo.official ? 'hl-ext-muted' : 'hl-ext-warn'));
             head.append(info, button(t('refresh'), refreshStore));
             if (!repo.official) head.append(button(t('remove'), () => changeRepository({ remove: repo.url })));
             section.append(head);
-            if (repo.error) section.append(el('p', t('store_repo_error', repo.error), 'hl-ext-warn'));
+            if (repo.error) section.append(el('p', t('store_repo_error', Model.maskText(repo.error)), 'hl-ext-warn'));
             if (repo.loaded && !repo.entries.length) section.append(el('p', t('store_repo_empty'), 'hl-ext-muted'));
             repo.rows.forEach(entry => section.append(storeRow(entry)));
             parts.push(section);
@@ -1423,7 +2173,7 @@ function create(host, options = {}) {
             info.append(title, el('p', t('store_community_note'), 'hl-ext-warn'));
             head.append(info, button(t('refresh'), refreshStore));
             section.append(head);
-            if (c.error) section.append(el('p', t('store_search_error', c.error), 'hl-ext-warn'));
+            if (c.error) section.append(el('p', t('store_search_error', Model.maskText(c.error)), 'hl-ext-warn'));
             c.rows.forEach(entry => section.append(storeRow(entry)));
             if (c.toggle) section.append(button(showAll ? t('show_less') : t('show_all', c.hidden), () => { showAll = !showAll; return fillManager(); }, 'hl-ext-text-button'));
             parts.push(section);
@@ -1437,7 +2187,12 @@ function create(host, options = {}) {
         row.dataset.id = entry.id; row.tabIndex = 0; row.setAttribute('role', 'button');
         const open = () => { detail = { index: entry.index, id: entry.id }; return fillManager(); };
         row.onclick = () => { void open(); };
-        row.onkeydown = event => { if (event.key === 'Enter') void open(); };
+        row.onkeydown = event => {
+            if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+                event.preventDefault?.();
+                void open();
+            }
+        };
         const title = el('div', undefined, 'hl-ext-row'); title.append(el('strong', entry.name), pill('v' + entry.version));
         if (entry.action === 'update') title.append(pill(t('store_update'), 'hl-ext-pill-accent'));
         if (entry.action === 'installed') title.append(pill(t('store_installed')));
@@ -1470,7 +2225,7 @@ function create(host, options = {}) {
         message.textContent = t('loading');
         const { status, value } = await quiet(call('POST', '/ext/store/install', { index: entry.index, id: entry.id }, 130000));
         if (node) node.disabled = false;
-        if (status !== 200) { message.textContent = t('install_error', value.detail || value.error || status); return; }
+        if (status !== 200) { message.textContent = t('install_error', Model.maskText(value.detail || value.error || status)); return; }
         message.textContent = ''; showConsent(value);
     }
     /** One extension's store page: what it is, its rating and downloads, what it does, and the details checked when it is downloaded. */
@@ -1537,17 +2292,20 @@ function create(host, options = {}) {
         return card;
     }
     const changed = () => { ahead.clear(); void readState(true).then(render); };
-    function extensionCard(extension) {
+    function extensionCard(extension, { autoOpenSettings = false } = {}) {
         const card = el('div', undefined, 'hl-ext-card'), head = el('div', undefined, 'hl-ext-row');
+        card.dataset.extensionId = extension.id;
         // The runner gives its icon as a PNG data address, or null.
         if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(extension.icon || '')) { const icon = el('img', undefined, 'hl-ext-icon'); icon.alt = ''; icon.src = extension.icon; head.append(icon); }
         const info = el('div', undefined, 'hl-ext-grow'), state = Model.statusLine(lang, extension);
+        const statusEl = el('p', state.text, state.ok ? 'hl-ext-green' : 'hl-ext-muted');
+        statusEl.dataset.testid = 'ext-status';
         info.append(el('strong', extension.name), el('p', [t('version', extension.version), extension.author ? t('by', extension.author) : ''].filter(Boolean).join(' · '), 'hl-ext-muted'),
-            el('p', state.text, state.ok ? 'hl-ext-green' : 'hl-ext-muted'));
+            statusEl);
         if (extension.pendingUpdate) info.append(el('p', t('check_needs_ok') + ': ' + extension.version + ' → ' + extension.pendingUpdate.version, 'hl-ext-warn'));
         if (extension.sourceGone) info.append(el('p', t('check_source_gone'), 'hl-ext-muted'));
         const toggleLabel = el('label', undefined, 'hl-ext-row'), enabled = el('input');
-        enabled.type = 'checkbox'; enabled.checked = extension.enabled;
+        enabled.type = 'checkbox'; enabled.checked = extension.enabled; enabled.dataset.focusKey = 'ext-toggle-' + extension.id;
         enabled.onchange = async () => {
             enabled.disabled = true;
             const { status, value } = await quiet(call('POST', extensionPath(extension.id, 'enabled'), { enabled: enabled.checked }));
@@ -1557,7 +2315,7 @@ function create(host, options = {}) {
         toggleLabel.append(enabled, el('span', t('enabled')));
         head.append(info, toggleLabel);
         const description = extension.description ? el('p', extension.description.slice(0, 600), 'hl-ext-muted') : null;
-        const settingsBox = el('div', undefined, 'hl-ext-card'); settingsBox.hidden = true;
+        const settingsBox = el('div', undefined, 'hl-ext-card'); settingsBox.hidden = !autoOpenSettings;
         const actions = el('div', undefined, 'hl-ext-row');
         // Asked in the page, pressed twice: Spotify's browser may answer window.confirm with no dialog and false.
         const remove = button(t('remove'), async () => {
@@ -1569,8 +2327,12 @@ function create(host, options = {}) {
             if (status !== 200) showError(status, value); else message.textContent = '';
             changed(); await fillManager();
         });
+        let currentExt = extension;
+        const onExtUpdated = updated => { if (updated) currentExt = updated; };
+        const settingsBtn = button(t('settings'), () => { settingsBox.hidden = !settingsBox.hidden; if (!settingsBox.hidden) settingsForm(currentExt, settingsBox, statusEl, onExtUpdated); });
+        settingsBtn.dataset.focusKey = 'ext-settings-' + extension.id;
         actions.append(
-            button(t('settings'), () => { settingsBox.hidden = !settingsBox.hidden; if (!settingsBox.hidden) settingsForm(extension, settingsBox); }),
+            settingsBtn,
             button(t('check_update'), async () => {
                 message.textContent = t('loading');
                 const { status, value } = await quiet(call('POST', extensionPath(extension.id, 'update'), {}, 120000));
@@ -1580,54 +2342,190 @@ function create(host, options = {}) {
                 message.textContent = Model.updateMessage(lang, value.result); changed(); await fillManager();
             }),
             remove);
+        if (autoOpenSettings) settingsForm(currentExt, settingsBox, statusEl, onExtUpdated);
         card.append(head, ...(description ? [description] : []), actions, settingsBox);
         return card;
     }
-    function settingsForm(extension, box) {
-        const fields = Model.settingFields(extension), inputs = new Map(), reset = new Set();
+    const setSelectValue = (select, value) => {
+        [...select.querySelectorAll('option')].forEach(opt => {
+            if (opt.value === String(value)) opt.setAttribute('selected', '');
+            else opt.removeAttribute('selected');
+        });
+        try { select.value = String(value); } catch {}
+    };
+    function settingsForm(extension, box, statusEl, onUpdated) {
+        const fields = Model.settingFields(extension), inputs = new Map(), resetButtons = new Map(), reset = new Set();
+        const manualFields = fields.filter(f => f.mode === 'edit' && ['text', 'number', 'secret'].includes(f.type));
         box.replaceChildren();
         if (!fields.length) { box.append(el('p', t('settings_none'), 'hl-ext-muted')); return; }
         const status = el('span', '', 'hl-ext-muted');
+        status.setAttribute('role', 'status');
+        const dirtyBadge = el('span', '', 'hl-ext-pill hl-ext-pill-warn hl-ext-dirty');
+        dirtyBadge.hidden = true;
+        const readValue = key => {
+            const input = inputs.get(key);
+            return input.type === 'checkbox' ? input.checked : input.value;
+        };
+        const updateDirty = () => {
+            const dirty = Object.keys(Model.settingValues(manualFields, readValue, reset)).length > 0;
+            dirtyBadge.hidden = !dirty;
+            dirtyBadge.textContent = dirty ? t('settings_unsaved') : '';
+        };
+        const applyCardStatus = updatedExt => {
+            if (!updatedExt || !statusEl) return;
+            const nextState = Model.statusLine(lang, updatedExt);
+            statusEl.textContent = nextState.text;
+            statusEl.className = nextState.ok ? 'hl-ext-green' : 'hl-ext-muted';
+        };
+        const refreshCardFromRunner = async () => {
+            if (disposed || !box.isConnected) return;
+            const { status: code, value } = await quiet(call('GET', '/ext/extensions', null, 8000));
+            if (code !== 200 || !Array.isArray(value.extensions)) return;
+            const latest = value.extensions.find(e => e.id === extension.id);
+            if (latest) { onUpdated?.(latest); applyCardStatus(latest); }
+        };
+        const syncSaved = (sentValues, updatedExt) => {
+            if (updatedExt?.settings) {
+                const fresh = Model.settingFields(updatedExt);
+                fresh.forEach(nf => {
+                    const f = fields.find(item => item.key === nf.key);
+                    if (f) { f.value = nf.value; f.set = nf.set; f.default = nf.default; }
+                });
+                applyCardStatus(updatedExt);
+            }
+            Object.entries(sentValues).forEach(([key, val]) => {
+                const f = fields.find(item => item.key === key);
+                if (!f) return;
+                if (val === null) {
+                    f.set = false;
+                    f.value = f.default;
+                } else {
+                    f.set = true;
+                    f.value = f.type === 'secret' ? '' : val;
+                }
+                const input = inputs.get(key);
+                if (input && f.type === 'secret') {
+                    input.value = '';
+                    input.placeholder = t(f.set ? 'setting_set' : 'setting_unset');
+                }
+                const back = resetButtons.get(key);
+                if (back) { back.hidden = !f.set; back.disabled = !f.set; }
+            });
+            if (updatedExt) onUpdated?.(updatedExt);
+            else if (Array.isArray(extension.settings)) {
+                onUpdated?.({
+                    ...extension,
+                    settings: extension.settings.map(s => {
+                        const f = fields.find(item => item.key === s.key);
+                        return f ? { ...s, set: f.set, value: f.set ? (f.type === 'secret' ? null : f.value) : null } : s;
+                    }),
+                });
+            }
+            reset.clear();
+            updateDirty();
+        };
         const send = async body => {
             const { status: code, value } = await quiet(call('POST', extensionPath(extension.id, 'settings'), body));
             ahead.clear();
-            return code === 200 ? '' : t(Model.errorKey(code, value), value.error || code);
+            if (code !== 200) return { ok: false, error: t(Model.errorKey(code, value), Model.maskText(value.error || code)), updated: null };
+            return { ok: true, error: '', updated: value?.extension || null };
         };
+        const saveImmediate = async (field, nextVal, back) => {
+            const values = { [field.key]: nextVal };
+            const res = await send({ values });
+            if (!res.ok) {
+                const input = inputs.get(field.key);
+                if (input) {
+                    if (field.type === 'toggle') input.checked = field.value === true;
+                    else if (field.type === 'choice') setSelectValue(input, field.value);
+                }
+                status.textContent = res.error;
+                return;
+            }
+            syncSaved(values, res.updated);
+            if (back) { back.hidden = !field.set; back.disabled = !field.set; }
+            status.textContent = t('saved');
+        };
+        const saveReset = async (field, input, back) => {
+            back.disabled = true;
+            const values = { [field.key]: null };
+            const res = await send({ values });
+            if (!res.ok) { back.disabled = false; status.textContent = res.error; return; }
+            const nextField = res.updated?.settings ? Model.settingFields(res.updated).find(item => item.key === field.key) : null;
+            const nextVal = nextField ? nextField.default : field.default;
+            if (field.type === 'toggle') input.checked = nextVal === true;
+            else if (field.type === 'choice') setSelectValue(input, nextVal);
+            else if (field.type === 'secret') { input.value = ''; input.placeholder = t('setting_unset'); }
+            else input.value = String(nextVal);
+            syncSaved(values, res.updated);
+            status.textContent = t('saved');
+        };
+        const saveManual = async () => {
+            const values = Model.settingValues(manualFields, readValue, reset);
+            if (!Object.keys(values).length) { reset.clear(); updateDirty(); status.textContent = t('saved'); return; }
+            const res = await send({ values });
+            if (!res.ok) { status.textContent = res.error; return; }
+            syncSaved(values, res.updated);
+            status.textContent = t('saved');
+        };
+        if (fields.some(f => f.mode === 'edit')) box.append(el('p', t('settings_autosave_note'), 'hl-ext-muted hl-ext-small'));
         fields.forEach(field => {
             const row = el('label', undefined, 'hl-ext-row'), name = el('span', field.label, 'hl-ext-grow');
-            let input;
+            let input, back = null;
+            if (field.mode === 'edit') {
+                back = button(t('setting_default'), () => saveReset(field, input, back));
+                back.hidden = !field.set; back.disabled = !field.set;
+                resetButtons.set(field.key, back);
+            }
             if (field.mode === 'press') {
-                // A button sends the extension its `setting` event with `pressed`.
-                input = button(field.label, async () => { status.textContent = (await send({ press: field.key })) || t('setting_pressed'); });
+                // A button sends the extension its `setting` event with `pressed`, then refreshes card status (e.g. after sign-in).
+                input = button(field.label, async () => {
+                    const res = await send({ press: field.key });
+                    status.textContent = res.ok ? t('setting_pressed') : res.error;
+                    if (res.ok) {
+                        if (res.updated) { onUpdated?.(res.updated); applyCardStatus(res.updated); }
+                        void refreshCardFromRunner();
+                        const onFocus = () => { host.removeEventListener?.('focus', onFocus); void refreshCardFromRunner(); };
+                        host.addEventListener?.('focus', onFocus);
+                        listeners.push(() => host.removeEventListener?.('focus', onFocus));
+                    }
+                });
                 name.textContent = '';
             } else if (field.mode === 'show') input = el('span', String(field.value) || t('setting_readonly'), 'hl-ext-muted');
-            else if (field.type === 'toggle') { input = el('input'); input.type = 'checkbox'; input.checked = field.value === true; }
-            else if (field.type === 'choice') { input = el('select'); field.options.forEach(option => { const node = el('option', option); node.value = option; if (option === String(field.value)) node.setAttribute('selected', ''); input.append(node); }); }
-            else {
+            else if (field.type === 'toggle') {
+                input = el('input'); input.type = 'checkbox'; input.checked = field.value === true;
+                input.onchange = () => { void saveImmediate(field, input.checked, back); };
+            } else if (field.type === 'choice') {
+                input = el('select');
+                field.options.forEach(option => {
+                    const node = el('option', option); node.value = option;
+                    if (option === String(field.value)) node.setAttribute('selected', '');
+                    input.append(node);
+                });
+                input.onchange = () => { void saveImmediate(field, input.value, back); };
+            } else {
                 input = el('input'); input.type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
                 if (field.type === 'secret') { input.autocomplete = 'off'; input.placeholder = t(field.set ? 'setting_set' : 'setting_unset'); }
                 else input.value = String(field.value);
+                input.oninput = () => { status.textContent = ''; updateDirty(); };
+                input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault?.(); void saveManual(); } };
             }
             if (field.mode === 'edit') { input.setAttribute('aria-label', field.label); inputs.set(field.key, input); }
             row.append(name, input);
-            if (field.mode === 'edit' && field.set) {
-                const back = button(t('setting_default'), () => { reset.add(field.key); back.disabled = true; });
-                row.append(back);
-            }
+            if (back) row.append(back);
             box.append(row);
             if (field.description) box.append(el('p', field.description, 'hl-ext-muted'));
         });
-        if (inputs.size) {
-            const save = button(t('save'), async () => {
-                const values = Model.settingValues(fields, key => { const input = inputs.get(key); return input.type === 'checkbox' ? input.checked : input.value; }, reset);
-                if (!Object.keys(values).length) { status.textContent = t('saved'); return; }
-                status.textContent = (await send({ values })) || t('saved');
-            }, 'hl-ext-primary');
-            const row = el('div', undefined, 'hl-ext-row'); row.append(save, status); box.append(row);
-        } else box.append(status);
+        if (manualFields.length) {
+            const save = button(t('save'), saveManual, 'hl-ext-primary');
+            const row = el('div', undefined, 'hl-ext-row'); row.append(save, dirtyBadge, status); box.append(row);
+        } else {
+            const row = el('div', undefined, 'hl-ext-row'); row.append(status); box.append(row);
+        }
     }
     function orderCard(order, list) {
         const card = el('section', undefined, 'hl-ext-card');
+        card.dataset.section = 'order';
         card.append(el('h3', t('order_title')), el('p', t('order_footer'), 'hl-ext-muted'));
         const spotifyAt = order.indexOf('spotify');
         order.forEach((id, index) => {
@@ -1696,13 +2594,14 @@ function create(host, options = {}) {
         const accept = el('label', undefined, 'hl-ext-row'), tick = el('input'); tick.type = 'checkbox';
         accept.append(tick, el('span', t('risk_accept'), 'hl-ext-grow'));
         const status = el('p', '', 'hl-ext-muted');
+        status.setAttribute('role', 'status');
         const confirm = button(t(update ? 'update_accept' : 'install'), async () => {
             confirm.disabled = true;
             const body = { pending: view.pending, granted: view.granted, ...(view.clashes.length ? { keep: Model.keepChoices(view.clashes, other => keepNew.get(other)) } : {}) };
             const { status: code, value } = await quiet(call('POST', '/ext/install/confirm', body, 120000));
             if (code !== 200) {
                 confirm.disabled = false;
-                status.textContent = value.error === 'not-granted' ? t('install_missing', value.missing.map(key => Model.actionLabel(lang, key)).join(', ')) : t('install_error', value.error || code);
+                status.textContent = value.error === 'not-granted' ? t('install_missing', value.missing.map(key => Model.actionLabel(lang, key)).join(', ')) : t('install_error', Model.maskText(value.error || code));
                 return;
             }
             message.textContent = t('installed_done', value.extension.name); changed(); await fillManager();
@@ -1726,12 +2625,15 @@ function create(host, options = {}) {
         owns: () => mode === 'extension',
         yieldToLink() { if (disposed || mode === 'spotify') return; stopExtension(); render(); },
         snapshot: () => ({ mode, intent, song: song ? { ...song.track } : null, answer: answer ? { extension: answer.extension, name: answer.name, stream: { ...answer.stream } } : null,
-            seconds: extSeconds(), detected, lead, ahead: [...ahead.keys()], line: line.hidden ? null : line.textContent,
+            seconds: extSeconds(), detected, lead, ahead: [...ahead.keys()], line: line.hidden ? null : line.textContent, lineTitle: line.hidden ? null : line.title,
+            busy: sourceBusy, miss: miss && miss.uri === song?.uri ? miss.reason : null,
+            scanning: activeScan ? { scanId: activeScan.scanId, status: activeScan.status, completed: activeScan.completed, total: activeScan.total } : null,
             dash: dash ? { segments: dash.plan.segments.length, last: dash.last, bytes: dash.bytes, buffered: dash.buffer ? bufferedRanges(dash.buffer.buffered) : [] } : null }),
         dispose() {
             if (disposed) return;
-            const at = mode === 'extension' ? extSeconds() : null;
+            const at = mode === 'extension' ? currentPos() : null;
             if (mode !== 'spotify') giveBack(at);
+            cancelActiveScan(false);
             disposed = true; epoch++; lookup?.abort();
             clearInterval(timer); listeners.forEach(remove => remove());
             unwrapPlayer();

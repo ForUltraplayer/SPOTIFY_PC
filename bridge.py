@@ -1001,7 +1001,7 @@ def serve(port=PORT, lifetime=True):
             if path is None:
                 return self.send_json(404, {'error': 'not-found'})
             try:
-                return self.send_json(*extensions.call('GET', path))
+                return self.send_json(*extensions.relay('GET', path))
             except RunnerUnavailable as error:
                 return self.send_json(503, {'error': str(error)})
 

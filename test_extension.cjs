@@ -969,3 +969,37 @@ test('the settings window explains automatic saving in Korean for a Korean Spoti
     await s.type('http://namu.wiki'); await s.leave();
     assert.equal(s.alert(), '한음, 나무위키 또는 티스토리의 HTTPS 가사 주소를 입력해 주세요.');
 });
+test('saving reloads open ivLyrics automatically, offers a 1-click reload button, clears stale save status on edit, warns on invalid unmount and pins lookup to the opened track', settingsOptions, async () => {
+    const s = await openSettings({ locale: 'ko-KR' });
+    let reloaded = 0;
+    const notifications = [];
+    s.h.context.window.reloadLyrics = () => { reloaded++; };
+    s.h.context.Spicetify.showNotification = (msg, isError) => notifications.push({ msg, isError });
+    await s.toggle(0, true);
+    assert.equal(reloaded, 1, 'checkbox save automatically triggers reloadLyrics');
+    assert.equal(s.status(), '저장했습니다. 현재 가사를 다시 불러왔습니다.');
+    const reloadBtn = s.root.root.find(n => n.type === 'button' && n.children.join('') === '지금 다시 불러오기');
+    await renderer.act(async () => { reloadBtn.props.onClick(); });
+    assert.equal(reloaded, 2, '1-click reload button triggers reloadLyrics');
+    assert.equal(s.status(), '현재 가사를 다시 불러왔습니다.');
+
+    // Typing clears stale save status.
+    await s.type('https://namu.wiki/w/test');
+    assert.equal(s.status(), '', 'editing URL clears previous saved message');
+    await s.enter();
+    assert.equal(reloaded, 3, 'valid URL save automatically triggers reloadLyrics');
+
+    // Unmounting with an invalid URL warns via Spicetify.showNotification.
+    await s.type('http://invalid.example/bad');
+    await s.close();
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].isError, true);
+    assert.ok(notifications[0].msg.includes('유효한 한음·나무위키·티스토리 HTTPS 주소가 아니어서'));
+
+    // lookup status stays pinned to the song that was open when Settings mounted.
+    const pinned = await openSettings({ locale: 'ko-KR' });
+    pinned.h.context.Spicetify.Player.data = { item: { uri: 'spotify:track:next-song' } };
+    await pinned.toggle(0, true);
+    assert.ok(!pinned.root.root.findAllByType('p').some(n => n.children.join('').includes('원문 가사 서버')));
+    await pinned.close();
+});

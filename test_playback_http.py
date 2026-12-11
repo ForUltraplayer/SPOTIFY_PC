@@ -230,6 +230,55 @@ class ExtensionMediaRouteTests(unittest.TestCase):
         for path in (media, media + '/63', media + '/x', media + '/1/2', media + '/-1'):
             self.assertEqual(404, self.get(path)[0], path)
 
+    def test_scan_and_note_routes_through_helper_hide_upstream_and_enforce_scan_id(self):
+        def post(path, payload):
+            connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+            try:
+                connection.request('POST', path, body=json.dumps(payload),
+                                   headers={'Origin': self.origin, 'X-Hangul-Lyrics-Client': 'ivlyrics', 'Content-Type': 'application/json'})
+                response = connection.getresponse()
+                return response.status, dict(response.headers), json.loads(response.read())
+            finally:
+                connection.close()
+
+        code, headers, started = post('/ext/audio/scan', {'track': {'id': 't1'}})
+        self.assertEqual((200, 'scan-plain', 'running'), (code, started['scanId'], started['status']))
+        self.assertIn('Content-Length', headers)
+
+        code, headers, raw = self.get('/ext/audio/scan/scan-plain')
+        polled = json.loads(raw)
+        self.assertEqual((200, True), (code, polled['found']))
+        self.assertIn('Content-Length', headers)
+        self.assertTrue(polled['audio']['stream']['media'].startswith('/ext/media/'))
+        self.assertNotIn('url', polled['audio']['stream'])
+        self.assertNotIn('headers', polled['audio']['stream'])
+        self.assertNotIn('secret', raw.decode('utf-8'))
+
+        code, _, canceled = post('/ext/audio/scan/scan-plain/cancel', {})
+        self.assertEqual((200, 'canceled'), (code, canceled['status']))
+
+        code, _, legacy = post('/ext/audio/scan', {'track': {'id': 't1', 'legacy': True}})
+        self.assertEqual(404, code)
+
+        self.assertEqual(404, self.get('/ext/audio/scan/bad.id')[0])
+        self.assertEqual(404, post('/ext/audio/scan/bad.id/cancel', {})[0])
+
+        code, _, noted = post('/ext/attempts/note', {'trackId': 't1', 'attemptId': 77, 'fallback': 'Spotify'})
+        self.assertEqual((200, 77), (code, noted['body']['attemptId']))
+
+        # Refused DASH manifest updates attempt and clears scan item chosen across HTTP boundary (P1-1).
+        refused = self.fakes.mpd(self.fakes.flac(self.fakes.TIDAL), kind='dynamic')
+        code, _, bad_audio = post('/ext/audio', {'track': {'id': 'track0000000000000000b', 'manifest': refused}})
+        self.assertEqual((200, False, 'not-playable', None), (code, bad_audio['found'], bad_audio['reason'], bad_audio['stream']))
+        self.assertEqual(False, bad_audio['attempt']['open']['ok'])
+        self.assertEqual('Spotify', bad_audio['attempt']['fallback'])
+
+        code, _, bad_scan = post('/ext/audio/scan', {'track': {'id': 'track0000000000000000c', 'manifest': refused}})
+        self.assertEqual((200, False, None, 'not-playable'), (code, bad_scan['found'], bad_scan['audio'], bad_scan['reason']))
+        self.assertEqual(False, bad_scan['items'][0]['chosen'])
+        self.assertEqual(False, bad_scan['attempt']['open']['ok'])
+        self.assertEqual('Spotify', bad_scan['attempt']['fallback'])
+
 
 if __name__ == '__main__':
     unittest.main()

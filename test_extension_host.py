@@ -31,17 +31,48 @@ FAKE_RUNNER = textwrap.dedent('''
             if self.headers.get('X-Hangul-Token') != token: return self.answer(401, {'error': 'token'})
             if self.path == '/v1/hang':
                 time.sleep(5)
+            if self.path == '/v1/audio/scan/scan-plain':
+                return self.answer(200, {'scanId': 'scan-plain', 'trackId': 't1', 'status': 'done', 'total': 1, 'completed': 1,
+                                         'items': [], 'found': True, 'attempt': {'id': 7},
+                                         'audio': {'found': True, 'attempt': {'id': 7}, 'extension': 'x', 'name': 'X',
+                                                   'stream': {'url': 'http://127.0.0.1:1/a.flac', 'headers': {'X-Key': 'secret'}, 'codec': 'flac'}},
+                                         'reason': None, 'error': None})
+            if self.path == '/v1/audio/scan/scan-legacy':
+                return self.answer(404, {'error': 'unknown-scan'})
             self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'seen': seen, 'args': args, 'data': os.environ.get('HANGUL_EXT_DATA'),
                               'auth': os.environ.get('HANGUL_EXT_AUTH')})
         def do_POST(self):
             if self.headers.get('X-Hangul-Token') != token: return self.answer(401, {'error': 'token'})
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or b'{}')
             seen.append(body)
+            if self.path == '/v1/attempts/note':
+                if body.get('trackId') == 'fail-note':
+                    return self.answer(500, {'error': 'note-failed'})
+                return self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'body': body,
+                                         'attempt': {'id': body.get('attemptId') or 99, 'trackId': body.get('trackId'), 'chosen': 'x',
+                                                     'open': body.get('open'), 'fallback': body.get('fallback'), 'notedByRunner': True}})
             if self.path == '/v1/audio' and body['track'].get('manifest'):
-                return self.answer(200, {'found': True, 'extension': 'x', 'stream': {'url': '', 'manifest': body['track']['manifest'],
+                return self.answer(200, {'found': True, 'extension': 'x', 'attempt': {'id': 11, 'chosen': 'x', 'open': None, 'fallback': None},
+                                         'stream': {'url': '', 'manifest': body['track']['manifest'],
                                          'headers': {'X-Key': 'secret'}, 'codec': 'flac', 'quality': 'FLAC', 'expiresAt': 123}})
             if self.path == '/v1/audio':
                 return self.answer(200, {'found': True, 'extension': 'x', 'stream': {'url': body['track']['url'], 'headers': {'X-Key': 'secret'}, 'codec': 'flac'}})
+            if self.path == '/v1/audio/scan' and body['track'].get('legacy'):
+                return self.answer(404, {'error': 'not-found'})
+            if self.path == '/v1/audio/scan' and body['track'].get('manifest'):
+                return self.answer(200, {'scanId': 'scan-dash', 'trackId': body['track']['id'], 'status': 'done', 'total': 1, 'completed': 1,
+                                         'items': [{'id': 'x', 'name': 'X', 'state': 'ok', 'outcome': 'found', 'detail': None, 'ms': 12, 'format': 'FLAC', 'chosen': True}],
+                                         'found': True, 'attempt': {'id': 9, 'chosen': 'x', 'open': None, 'fallback': None},
+                                         'audio': {'found': True, 'attempt': {'id': 9, 'chosen': 'x', 'open': None, 'fallback': None}, 'extension': 'x', 'name': 'X',
+                                                   'stream': {'url': '', 'manifest': body['track']['manifest'], 'headers': {'X-Key': 'secret'}, 'codec': 'flac'}},
+                                         'reason': None, 'error': None})
+            if self.path == '/v1/audio/scan':
+                return self.answer(200, {'scanId': 'scan-plain', 'trackId': body['track']['id'], 'status': 'running', 'total': 1, 'completed': 0,
+                                         'items': [{'id': 'x', 'name': 'X', 'state': 'checking', 'outcome': None, 'detail': None, 'ms': 0, 'format': None, 'chosen': False}],
+                                         'found': False, 'audio': None, 'attempt': None, 'reason': None, 'error': None})
+            if self.path == '/v1/audio/scan/scan-plain/cancel':
+                return self.answer(200, {'scanId': 'scan-plain', 'trackId': 't1', 'status': 'canceled', 'total': 1, 'completed': 0,
+                                         'items': [], 'found': False, 'audio': None, 'attempt': None, 'reason': 'canceled', 'error': None})
             self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'body': body})
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
     print('READY', server.server_port, flush=True)
@@ -245,11 +276,62 @@ class ExtensionHostTest(unittest.TestCase):
     def test_only_known_runner_paths_are_allowed(self):
         self.assertEqual('/v1/order', self.host.allowed('POST', '/v1/order'))
         self.assertEqual('/v1/session', self.host.allowed('POST', '/v1/session'))
+        self.assertEqual('/v1/audio/scan', self.host.allowed('POST', '/v1/audio/scan'))
+        self.assertEqual('/v1/audio/scan/abc_123-XYZ', self.host.allowed('GET', '/v1/audio/scan/abc_123-XYZ'))
+        self.assertEqual('/v1/audio/scan/abc_123-XYZ/cancel', self.host.allowed('POST', '/v1/audio/scan/abc_123-XYZ/cancel'))
         self.assertEqual('/v1/extensions/app.x/enabled', self.host.allowed('POST', '/v1/extensions/app.x/enabled'))
         self.assertEqual('/v1/attempts/latest?track=abc', self.host.allowed('GET', '/v1/attempts/latest?track=abc'))
-        for path in ('/v1/shutdown', '/v1/extensions/../x/remove', '/v1/extensions/a/b/remove', '/v1/order?x=1',
-                     '/v1/extensions/../enabled', '/v1/extensions/App.X/enabled', '/v1/extensions/nodot/enabled'):
-            self.assertIsNone(self.host.allowed('POST', path), path)
+        for method, path in (
+            ('POST', '/v1/shutdown'), ('POST', '/v1/extensions/../x/remove'), ('POST', '/v1/extensions/a/b/remove'),
+            ('POST', '/v1/order?x=1'), ('POST', '/v1/extensions/../enabled'), ('POST', '/v1/extensions/App.X/enabled'),
+            ('POST', '/v1/extensions/nodot/enabled'), ('GET', '/v1/audio/scan'), ('POST', '/v1/audio/scan/abc'),
+            ('GET', '/v1/audio/scan/abc/cancel'), ('GET', '/v1/audio/scan/bad.id'), ('GET', '/v1/audio/scan/' + 'a' * 65),
+            ('GET', '/v1/audio/scan/abc?x=1'), ('POST', '/v1/audio/scan/abc/cancel?x=1'), ('POST', '/v1/audio/scan/../health/cancel'),
+        ):
+            self.assertIsNone(self.host.allowed(method, path), (method, path))
+
+    def test_scan_routes_wrap_media_tokens_strip_secrets_and_forward_legacy_404_and_attempt_id(self):
+        status, started = self.host.relay('POST', '/v1/audio/scan', {'track': {'id': 't1'}})
+        self.assertEqual((200, 'scan-plain', 'running'), (status, started['scanId'], started['status']))
+        seen = self.host.call('GET', '/v1/health')[1]['seen'][-1]
+        self.assertEqual(ACCEPT, seen['accept'], 'scan start attaches ACCEPT codecs/manifest')
+
+        status, polled = self.host.relay('GET', '/v1/audio/scan/scan-plain')
+        self.assertEqual((200, True), (status, polled['found']))
+        self.assertTrue(polled['audio']['stream']['media'].startswith('/ext/media/'))
+        self.assertNotIn('url', polled['audio']['stream'])
+        self.assertNotIn('headers', polled['audio']['stream'])
+        self.assertNotIn('secret', json.dumps(polled))
+        self.assertNotIn('127.0.0.1:1', json.dumps(polled))
+
+        # Refused DASH manifest inside scan response marks found=False, notes attemptId, updates attempt and clears chosen.
+        refused = mpd(flac(TIDAL), kind='dynamic')
+        status, bad_dash = self.host.relay('POST', '/v1/audio/scan', {'track': {'id': 'track0000000000000000z', 'manifest': refused}})
+        self.assertEqual((200, False, None, 'not-playable'), (status, bad_dash['found'], bad_dash['audio'], bad_dash['reason']))
+        self.assertEqual(False, bad_dash['items'][0]['chosen'])
+        self.assertEqual(False, bad_dash['attempt']['open']['ok'])
+        self.assertEqual('Spotify', bad_dash['attempt']['fallback'])
+        self.assertTrue(bad_dash['attempt'].get('notedByRunner'))
+        note = self.host.call('GET', '/v1/health')[1]['seen'][-1]
+        self.assertEqual(('track0000000000000000z', 9), (note['trackId'], note['attemptId']))
+
+        # When /v1/attempts/note fails, _note_refused still returns a locally synthesized open.ok=False/fallback attempt.
+        status, local_dash = self.host.relay('POST', '/v1/audio/scan', {'track': {'id': 'fail-note', 'manifest': refused}})
+        self.assertEqual((200, False, None, 'not-playable'), (status, local_dash['found'], local_dash['audio'], local_dash['reason']))
+        self.assertEqual(False, local_dash['items'][0]['chosen'])
+        self.assertEqual(False, local_dash['attempt']['open']['ok'])
+        self.assertEqual('Spotify', local_dash['attempt']['fallback'])
+        self.assertTrue(local_dash['attempt']['open']['error'].startswith('DASH manifest not played: not a static MPD'))
+
+        # Cancel and legacy 404 passthrough.
+        status, canceled = self.host.relay('POST', '/v1/audio/scan/scan-plain/cancel', {})
+        self.assertEqual((200, 'canceled'), (status, canceled['status']))
+        status, legacy = self.host.relay('POST', '/v1/audio/scan', {'track': {'id': 't1', 'legacy': True}})
+        self.assertEqual((404, 'not-found'), (status, legacy['error']))
+
+        # /v1/attempts/note passes attemptId through untouched.
+        status, noted = self.host.relay('POST', '/v1/attempts/note', {'trackId': 't1', 'attemptId': 42, 'fallback': 'Spotify'})
+        self.assertEqual((200, 42), (status, noted['body']['attemptId']))
 
     def test_the_store_paths_pass_only_their_own_queries(self):
         self.assertEqual('/v1/store', self.host.allowed('GET', '/v1/store'))
@@ -337,6 +419,9 @@ class ExtensionHostTest(unittest.TestCase):
         refused = mpd(flac(TIDAL), kind='dynamic')
         status, value = self.host.relay('POST', '/v1/audio', {'track': {'id': 'track0000000000000000a', 'manifest': refused}})
         self.assertEqual((200, False, 'not-playable', None), (status, value['found'], value['reason'], value['stream']))
+        self.assertEqual(False, value['attempt']['open']['ok'])
+        self.assertEqual('Spotify', value['attempt']['fallback'])
+        self.assertTrue(value['attempt']['open']['error'].startswith('DASH manifest not played: not a static MPD'))
         note = self.host.call('GET', '/v1/health')[1]['seen'][-1]
         self.assertEqual('track0000000000000000a', note['trackId'])
         self.assertEqual('Spotify', note['fallback'])

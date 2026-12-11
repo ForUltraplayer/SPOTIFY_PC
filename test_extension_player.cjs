@@ -58,22 +58,50 @@ test('a song is asked only on this computer, for a catalog track, outside link p
     assert.equal(Model.shouldAsk({ uri, state: null }), 'off');
 });
 
-test('why a song stays with Spotify: the most telling reason of the attempt, in words on the line', () => {
+test('why a song stays with Spotify: PC unified 20-reason classifier, calm playbar and tooltip', () => {
     const ask = (extension, outcome, skippedReason, detail) => ({ extension, outcome, ms: 1, ...(skippedReason ? { skippedReason } : {}), ...(detail ? { detail } : {}) });
-    const attempt = asked => ({ asked, chosen: null, fallback: 'Spotify: no extension had it' });
-    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'skipped', 'not playable here: its audio is encrypted (transform), which the PC does not decrypt')])), 'miss_encrypted');
-    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'rate-limited')])), 'miss_limited');
-    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'inactive: Not connected: connect Mornye in Settings')])), 'miss_connect');
-    assert.equal(Model.missReason(attempt([ask('a', 'network'), ask('b', 'server-down')])), 'miss_down');
-    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'not a running audio source')])), 'miss_starting');
-    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'not-found')])), 'miss_none');
-    assert.equal(Model.missReason({ asked: [], chosen: null, fallback: 'Spotify: no extension had it under a minute ago, not asked again' }), 'miss_recent');
+    const attempt = (asked, extra = {}) => ({ asked, chosen: null, fallback: 'Spotify: no extension had it', ...extra });
+    // Global blocks take top priority.
+    assert.equal(Model.missReason(attempt([ask('a', 'found')]), { globalReason: 'miss_remote' }), 'miss_remote');
+    assert.equal(Model.missReason(attempt([ask('a', 'found')]), { globalReason: 'miss_link_busy' }), 'miss_link_busy');
+    assert.equal(Model.missReason(attempt([ask('a', 'found')]), { globalReason: 'miss_runner_unavailable' }), 'miss_runner_unavailable');
+    assert.equal(Model.missReason(attempt([]), { scanReason: 'canceled' }), 'miss_canceled');
+    // Stream open/refusal failures when chosen != null or playable === false.
+    assert.equal(Model.missReason({ asked: [ask('a', 'found')], chosen: 'a', open: { ok: false, ms: 50, httpStatus: 403 } }), 'miss_stream_refused');
+    assert.equal(Model.missReason({ asked: [ask('a', 'found')], chosen: 'a', open: { ok: false, ms: 50, error: 'DASH manifest not played: dynamic' } }), 'miss_stream_open_failed');
+    assert.equal(Model.missReason({ asked: [ask('a', 'found')], chosen: 'a' }, { playable: false }), 'miss_stream_open_failed');
+    assert.equal(Model.missReason({ asked: [ask('a', 'found')], chosen: 'a', open: { ok: true, ms: 40 } }), null);
     assert.equal(Model.missReason({ asked: [ask('a', 'found')], chosen: 'a' }), null);
-    assert.equal(Model.sourceLine('ko', { miss: 'miss_encrypted' }), 'Spotify · 암호화된 음원만 있음(PC에서 재생 안 함)');
-    assert.equal(Model.sourceLine('en', { miss: 'miss_none' }), 'Spotify · not in the extensions');
+    // PC format & encryption, user action, server/rate/quality/cooldown, temporary faults, ordering/config, recent/not-found.
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'skipped', 'not playable here: its audio is encrypted (transform), which the PC does not decrypt')])), 'miss_encrypted');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'skipped', 'not playable here: aac is not one of flac, mp3')])), 'miss_format');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'sign-in')])), 'miss_sign_in');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'inactive: Not connected: connect Mornye in Settings')])), 'miss_inactive');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'rate-limited')])), 'miss_limited');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'quality-unavailable')])), 'miss_quality');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'set aside: rate-limited, 42 s left')], { fallback: 'Spotify: no source to ask' })), 'miss_cooldown');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'busy: busy with earlier calls')])), 'miss_busy');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'still starting')])), 'miss_starting');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'not a running audio source')])), 'miss_starting');
+    assert.equal(Model.missReason(attempt([ask('a', 'network'), ask('b', 'server-down')])), 'miss_server_down');
+    assert.equal(Model.missReason(attempt([ask('a', 'network'), ask('b', 'skipped', 'disabled: turned off')])), 'miss_network', 'activeItems excludes disabled/below-Spotify');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'bug')])), 'miss_extension_error');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'below Spotify')], { fallback: 'Spotify: no source to ask' })), 'miss_below_spotify');
+    assert.equal(Model.missReason(attempt([ask('a', 'skipped', 'disabled: turned off')], { fallback: 'Spotify: no source to ask' })), 'miss_disabled');
+    assert.equal(Model.missReason({ asked: [], chosen: null, fallback: 'Spotify: no source to ask' }), 'miss_no_source');
+    assert.equal(Model.missReason({ asked: [], chosen: null, fallback: 'Spotify: no extension had it under a minute ago, not asked again' }), 'miss_recent');
+    assert.equal(Model.missReason(attempt([ask('a', 'not-found'), ask('b', 'not-found')])), 'miss_none');
+    // Calm playbar stays "Spotify" on fallback, tooltip surfaces short reason, manual scan/switch shows brief progress.
+    assert.equal(Model.playbarLine('ko', { miss: 'miss_encrypted' }), 'Spotify');
+    assert.equal(Model.playbarTitle('ko', { miss: 'miss_encrypted' }), '재생 상세 정보: Spotify · 암호화 음원');
+    assert.equal(Model.playbarLine('ko', { scanning: { completed: 1, total: 3 } }), '확인 중 (1/3)…');
+    assert.equal(Model.playbarLine('ko', { switching: { extension: 'x.flac', name: 'Source X' }, manualSwitch: true }), 'Source X에 연결 중…');
+    assert.equal(Model.playbarLine('ko', { switching: { extension: 'x.flac', name: 'Source X' }, manualSwitch: false }), 'Spotify');
+    assert.equal(Model.sourceLine('ko', { miss: 'miss_encrypted' }), 'Spotify · 암호화 음원');
+    assert.equal(Model.sourceLine('en', { miss: 'miss_none' }), 'Spotify · Not found');
     assert.equal(Model.sourceLine('en', {}), 'Spotify');
     assert.equal(Model.note('ko', 'not playable here: its audio is encrypted (transform), which the PC does not decrypt'), '암호화된 음원이라 PC에서 재생하지 않음');
-    assert.equal(Model.note('ko', 'not playable here: aac is not one of flac, mp3'), 'PC에서 재생하지 않는 형식: aac is not one of flac, mp3');
+    assert.equal(Model.note('ko', 'not playable here: aac is not one of flac, mp3'), 'PC에서 재생하지 않는 형식: aac 미지원(지원: flac, mp3)');
 });
 
 test('the switch policy: known answers switch at once, late ones leave the song to Spotify', () => {
@@ -149,10 +177,10 @@ test('"Why this source?" reads as Android\'s sheet, with the engine\'s notes loc
         detected: 'audio/flac', fallback: 'Spotify: no extension had it; the song goes on where it played', error: 'boom' };
     const names = { 'a.src': 'Source A', 'b.flac': 'Source B' };
     assert.deepEqual(Model.attemptLines('ko', attempt, names, 'audio/flac · 3:20'), [
-        { kind: 'muted', text: '곡을 재생하기 전에 미리 확인함' },
+        { kind: 'muted', text: '곡을 재생하기 전에 미리 확인했습니다' },
         { kind: 'head', text: '확인한 소스' },
         { kind: 'line', text: 'Source A — 찾지 못함 · 412 ms' },
-        { kind: 'line', text: 'c.src — 건너뜀: 잠시 제외됨: rate limited' },
+        { kind: 'line', text: 'c.src — 건너뜀: 잠시 제외됨: 요청 한도 초과' },
         { kind: 'line', text: 'Source B — 찾음 · 803 ms (see https://cdn.example/x)' },
         { kind: 'line', text: 'd.src — 확장 오류 · 5 ms' },
         { kind: 'line', text: '선택됨: Source B' },
@@ -160,14 +188,14 @@ test('"Why this source?" reads as Android\'s sheet, with the engine\'s notes loc
         { kind: 'line', text: '소스가 알린 정보: FLAC · 24-bit · 96 kHz' },
         { kind: 'line', text: '자체 설정: Quality: Hi-Res(Source B)' },
         { kind: 'line', text: '플레이어가 감지한 정보: audio/flac · 3:20' },
-        { kind: 'muted', text: '대체: Spotify: 이 곡을 가진 확장이 없음; 곡은 재생하던 곳에서 계속됩니다' },
+        { kind: 'muted', text: '대체: Spotify: 이 곡을 찾은 확장이 없음; 곡은 기존 소스에서 계속 재생됩니다' },
         { kind: 'muted', text: '마지막 오류: boom' },
     ]);
     const en = Model.attemptLines('en', { asked: [], chosen: null, open: { ok: true, ms: 88, httpStatus: 206 } });
     assert.deepEqual(en.map(l => l.text), ['Sources asked', 'No source had it', 'Opened in 88 ms · HTTP 206']);
     assert.deepEqual(Model.attemptLines('en', null), [{ kind: 'muted', text: 'No extension attempt recorded for this song yet.' }]);
     assert.equal(Model.note('en', 'inactive: signed out; something of its own'), 'inactive: signed out; something of its own');
-    assert.equal(Model.note('ko', 'picked in the player for this session'), '이번 실행 동안 플레이어에서 선택함');
+    assert.equal(Model.note('ko', 'picked in the player for this session'), '이번 세션 동안 플레이어에서 선택함');
     assert.equal(Model.maskText('a https://u:p@h.example/p?q=1#f b'), 'a https://h.example/p b');
 });
 
@@ -193,9 +221,9 @@ test('the consent list shows critical actions first, keeps the manifest order ot
     assert.deepEqual(Model.changeLine('en', { kind: 'ACTION', key: 'library.write', why: '', before: '', critical: true, added: 0, removed: 0 }), { text: 'New: Change your library', critical: true });
     assert.equal(Model.changeLine('ko', { kind: 'HOST', key: '*', critical: true }).text, '모든 웹사이트');
     assert.equal(Model.changeLine('en', { kind: 'CODE', key: 'main.js', critical: false }).text, 'Its code changed');
-    assert.equal(Model.updateMessage('ko', 'up-to-date'), '최신 상태');
+    assert.equal(Model.updateMessage('ko', 'up-to-date'), '최신 상태입니다');
     assert.equal(Model.updateMessage('en', 'applied'), 'Updated: it asks nothing new');
-    assert.equal(Model.updateMessage('ko', 'not-from-a-repository'), '패키지 주소로 설치해 확인할 저장소가 없습니다');
+    assert.equal(Model.updateMessage('ko', 'not-from-a-repository'), '패키지 주소로 설치해 확인할 저장소가 없습니다.');
     assert.equal(Model.updateMessage('en', 'something-new'), "Couldn't check: something-new");
 });
 
@@ -311,7 +339,7 @@ function harness({ answers = {}, engine = {}, remote = false, linkBusy = false, 
     const { window } = parseHTML('<!doctype html><html><head></head><body><div data-testid="now-playing-bar"><div class="playback-bar">'
         + '<div data-testid="playback-position">0:00</div><div data-testid="progress-bar"></div><div data-testid="playback-duration">3:20</div></div>'
         + '<div class="right"><button data-testid="control-button-playpause"><svg viewBox="0 0 16 16"><path d="M4 2v12l10-6z"></path></svg></button><div data-testid="volume-bar"></div></div></div></body></html>');
-    const calls = [], requests = [], events = {}, timers = [], clocks = [], intervals = [], modals = [];
+    const calls = [], requests = [], events = {}, timers = [], clocks = [], intervals = [], modals = [], notifications = [];
     const state = { playing: true, position: 0, repeat: 0, ...engine };
     class FakeAudio extends EventTarget {
         constructor() { super(); Object.assign(this, { paused: true, currentTime: 0, duration: NaN, readyState: 0, muted: false, volume: 1, error: null, attributes: {} }); }
@@ -335,10 +363,10 @@ function harness({ answers = {}, engine = {}, remote = false, linkBusy = false, 
         getVolume: () => 0.5, getMute: () => false, getRepeat: () => state.repeat, setVolume() {}, toggleMute() {}, setMute() {}, increaseVolume() {}, decreaseVolume() {},
         addEventListener(name, fn) { (events[name] ||= []).push(fn); }, removeEventListener() {},
     };
-    window.Spicetify = { Player, Locale: { getLocale: () => 'ko' }, showNotification() {},
+    window.Spicetify = { Player, Locale: { getLocale: () => 'ko' }, showNotification(msg, isError) { notifications.push({ msg, isError: !!isError }); },
         Platform: { ConnectAPI: { state: { activeDevice: { isLocal: !remote } } }, ...platform },
         Queue: { nextTracks: [{ contextTrack: item(B, 'Song B') }] },
-        PopupModal: { display: value => { modals.push(value); window.document.body.append(value.content); }, hide() {} }, Menu: { Item: class { register() {} deregister() {} } } };
+        PopupModal: { display: value => { modals.push(value); window.document.body.append(value.content); }, hide() { modals.at(-1)?.content?.remove?.(); } }, Menu: { Item: class { register() {} deregister() {} } } };
     window.confirm = () => true;
     const media = fakeMediaSource(supported);
     Object.defineProperty(window, 'MediaSource', { value: media.MediaSource, configurable: true });
@@ -353,6 +381,7 @@ function harness({ answers = {}, engine = {}, remote = false, linkBusy = false, 
         if (custom) return reply(...custom);
         if (route === '/ext/state') return reply(200, { available: true, installed: true, audio: true, running: true });
         if (route === '/ext/audio') return reply(200, answers[(body.ahead ? 'ahead:' : '') + body.track.uri] || missing);
+        if (route === '/ext/audio/scan') return reply(404, { error: 'not-found' });
         if (route === '/ext/audio/again') return reply(200, again);
         if (route.startsWith('/ext/media/')) return reply(probeStatus, {}, { 'Content-Type': 'audio/flac', 'Content-Range': 'bytes 0-0/40000000' });
         return reply(200, {});
@@ -361,10 +390,11 @@ function harness({ answers = {}, engine = {}, remote = false, linkBusy = false, 
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = null; },
         setInterval: fn => { intervals.push(fn); return intervals.length; }, clearInterval() {} });
     vm.runInContext(fs.readFileSync(path.join(__dirname, 'extension-player.js'), 'utf8'), context);
-    const player = window.SpotifyHangulExtensionPlayer.create(window, { ivLyrics: { setExternalClock: value => clocks.push(value) }, linkBusy: () => linkBusy });
+    const player = window.SpotifyHangulExtensionPlayer.create(window, { ivLyrics: { setExternalClock: value => clocks.push(value) }, linkBusy: () => (typeof linkBusy === 'function' ? linkBusy() : linkBusy) });
     const runTimers = ms => { timers.filter(t => t.fn && (ms === undefined || t.ms === ms)).forEach(t => { const fn = t.fn; t.fn = null; fn(); }); };
     const changeSong = (uri, name) => { Player.data = { item: item(uri, name) }; (events.songchange || []).forEach(fn => fn()); };
-    return { window, player, Player, state, calls, requests, clocks, modals, audio: () => audio, runTimers, changeSong, tick: () => intervals.forEach(fn => fn()),
+    const firePlayer = name => (events[name] || []).forEach(fn => fn());
+    return { window, player, Player, state, calls, requests, clocks, modals, notifications, audio: () => audio, runTimers, changeSong, firePlayer, tick: () => intervals.forEach(fn => fn()),
         sources: media.sources, urls: media.urls,
         notes: () => requests.filter(r => r.route === '/ext/attempts/note').map(r => r.body), cleanup: () => player.dispose() };
 }
@@ -655,15 +685,16 @@ test('a DASH answer of a type this player does not take leaves the song to Spoti
     h.cleanup();
 });
 
-test('a song no extension can play shows why on the playbar line, and the next song clears it', dom, async () => {
+test('a song no extension can play keeps the playbar calm, surfaces the reason in its tooltip, and the next song clears it', dom, async () => {
     const encrypted = { found: false, reason: 'not-found', attempt: { asked: [{ extension: 'x.flac', outcome: 'skipped', ms: 0,
         skippedReason: 'not playable here: its audio is encrypted (transform), which the PC does not decrypt' }], chosen: null, fallback: 'Spotify: no extension had it' } };
     const h = harness({ answers: { [A]: encrypted, [B]: found('media-next1') } });
     try {
         await flush();
-        assert.equal(h.player.snapshot().line, 'Spotify · 암호화된 음원만 있음(PC에서 재생 안 함)');
+        assert.equal(h.player.snapshot().line, 'Spotify', 'playbar text stays calm on fallback');
+        assert.equal(h.player.snapshot().lineTitle, '재생 상세 정보: Spotify · 암호화 음원', 'short reason is in tooltip');
         h.changeSong(B, 'Song B'); await flush();
-        assert.notEqual(h.player.snapshot().line?.startsWith('Spotify · '), true, 'the reason belongs to its song only');
+        assert.ok(!h.player.snapshot().lineTitle?.includes('암호화 음원'), 'the reason belongs to its song only');
     } finally { h.cleanup(); }
 });
 
@@ -1066,26 +1097,26 @@ test('the manager lists extensions, presses buttons, saves only changes, offers 
     assert.equal(h.modals.at(-1).title, '확장');
     assert.ok(box.textContent.includes('Source X') && box.textContent.includes('꺼짐: turned off'));
     assert.ok(box.textContent.includes('제3자'), 'the neutral third-party note is shown');
-    assert.ok(box.textContent.includes('묻지 않음: Spotify가 위에 있습니다'), 'a source below Spotify is said not to be asked');
+    assert.ok(box.textContent.includes('Spotify 아래에 있어 확인하지 않습니다'), 'a source below Spotify is said not to be asked');
     click(h.window, byText(box, '업데이트 확인'));
     await flush();
-    assert.ok(box.textContent.includes('최신 상태'), 'the update result key is shown in words');
+    assert.ok(box.textContent.includes('최신 상태입니다'), 'the update result key is shown in words');
     click(h.window, byText(box, '설정'));
     await flush();
     const select = box.querySelector('select');
     assert.equal(select.value, 'FLAC', 'the default when the user set nothing');
     select.querySelector('[selected]').removeAttribute('selected'); select.querySelector('option').setAttribute('selected', '');
+    select.dispatchEvent(new h.window.Event('change'));
+    await flush();
+    assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { quality: 'Hi-Res' } }, 'choice auto-saves immediately');
     click(h.window, byText(box, 'Pair again'));
     await flush();
-    assert.deepEqual(h.requests.find(r => r.route === '/ext/extensions/x.flac/settings').body, { press: 'pair' }, 'a button is pressed');
-    click(h.window, byText(box, '저장'));
-    await flush();
-    assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { quality: 'Hi-Res' } });
+    assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { press: 'pair' }, 'a button is pressed');
     box.querySelector('input[type="url"]').value = 'https://codeberg.org/a/z';
     click(h.window, byText(box, '계속'));
     await flush();
     assert.deepEqual(h.requests.find(r => r.route === '/ext/install/preview').body, { url: 'https://codeberg.org/a/z' });
-    assert.ok(box.textContent.includes('New Z을(를) 설치할까요?'));
+    assert.ok(box.textContent.includes('\'New Z\' 확장을 설치할까요?'));
     const actions = [...box.querySelectorAll('.hl-ext-action')];
     assert.deepEqual(actions.map(node => node.dataset.critical), ['true', 'false'], 'the critical action comes first');
     assert.ok(actions[0].textContent.includes('다른 곳의 오디오로 재생 · 고위험') && actions[1].textContent.includes('웹사이트: api.z.example'));
@@ -1093,7 +1124,7 @@ test('the manager lists extensions, presses buttons, saves only changes, offers 
     assert.ok(box.querySelector('.hl-ext-warn'));
     const clashes = [...box.querySelectorAll('.hl-ext-clash')];
     assert.deepEqual(clashes.map(node => node.dataset.other), ['x.flac', 'y.src']);
-    assert.ok(clashes[0].textContent.includes('Source X이(가) 현재 제공 중인 다른 곳의 오디오로 재생을(를) 대체합니다'));
+    assert.ok(clashes[0].textContent.includes('Source X에서 제공 중인 다른 곳의 오디오로 재생 기능을 대체합니다'));
     assert.ok(clashes[1].textContent.includes('New Z 사용(다른 확장은 꺼짐 상태로 설치 유지)') && clashes[1].textContent.includes('Source Y 유지'));
     const keepOld = clashes[1].querySelector('input[value="false"]'); keepOld.checked = true; keepOld.dispatchEvent(new h.window.Event('change'));
     const install = byText(box, '설치');
@@ -1107,7 +1138,7 @@ test('the manager lists extensions, presses buttons, saves only changes, offers 
     assert.ok(box.textContent.includes('나열된 작업을 모두 수락해야 합니다: 다른 곳의 오디오로 재생'), 'a not-granted refusal names what is missing');
     click(h.window, install);
     await flush();
-    assert.ok(box.textContent.includes('New Z을(를) 설치했습니다'));
+    assert.ok(box.textContent.includes('\'New Z\' 설치를 완료했습니다'));
     h.cleanup();
 });
 
@@ -1126,7 +1157,7 @@ test('an update that asks more opens its pending prompt, marks the new actions a
     const box = h.modals.at(-1).content;
     click(h.window, byText(box, '업데이트 확인'));
     await flush();
-    assert.ok(box.textContent.includes('Source X을(를) 업데이트할까요?') && box.textContent.includes('새로 추가: 라이브러리 변경'));
+    assert.ok(box.textContent.includes('\'Source X\' 확장을 업데이트할까요?') && box.textContent.includes('새로 추가: 라이브러리 변경'));
     const actions = [...box.querySelectorAll('.hl-ext-action')];
     assert.ok(actions[1].textContent.includes('이 버전에서 새로 추가됨') && !actions[0].textContent.includes('이 버전에서 새로 추가됨'));
     const tick = [...box.querySelectorAll('input[type="checkbox"]')].at(-1); tick.checked = true; tick.dispatchEvent(new h.window.Event('change'));
@@ -1299,12 +1330,12 @@ test('the Store tab lists what Myspoti lists, adds and removes repositories, ref
     click(h.window, exact(box, '설치'));
     await flush();
     assert.deepEqual(h.requests.find(r => r.route === '/ext/store/install').body, { index: TOPIC, id: 'c.good' });
-    assert.ok(box.textContent.includes('Community Good을(를) 설치할까요?') && box.textContent.includes('출처: https://github.com/alice/good'), 'the same prompt as an install by address');
+    assert.ok(box.textContent.includes('\'Community Good\' 확장을 설치할까요?') && box.textContent.includes('출처: https://github.com/alice/good'), 'the same prompt as an install by address');
     const tick = [...box.querySelectorAll('input[type="checkbox"]')].at(-1); tick.checked = true; tick.dispatchEvent(new h.window.Event('change'));
     click(h.window, exact(box, '설치'));
     await flush();
     assert.deepEqual(h.requests.find(r => r.route === '/ext/install/confirm').body, { pending: 'store-1', granted: ['network', 'audio.source'] });
-    assert.ok(box.textContent.includes('Community Good을(를) 설치했습니다'));
+    assert.ok(box.textContent.includes('\'Community Good\' 설치를 완료했습니다'));
     h.cleanup();
 });
 
@@ -1359,4 +1390,576 @@ test('pressing a manager tab or a details control keeps Spotify\'s modal open; a
         click(h.window, link);
         assert.equal(reached, 1, 'a link click goes on to Spotify\'s link handling');
     } finally { h.cleanup(); }
+});
+
+test('engine detail and error strings are localized and URLs are masked across all 4 previously unmasked paths', () => {
+    assert.equal(Model.localizeDetail('ko', 'rate-limited, 42 s left'), '요청 한도 초과(42초 남음)');
+    assert.equal(Model.localizeDetail('ko', 'no detail'), '상세 정보 없음');
+    assert.equal(Model.localizeDetail('ko', 'busy with earlier calls: not run'), '이전 요청 처리 중');
+    assert.equal(Model.localizeDetail('ko', 'the extension said it failed'), '확장이 실패를 보고함');
+    assert.equal(Model.localizeDetail('ko', 'kept the extension it conflicts with'), '충돌하는 기존 확장을 유지함');
+    assert.equal(Model.localizeDetail('ko', 'failed 3 times in a row'), '3회 연속 실패로 자동 꺼짐');
+    assert.equal(Model.localizeDetail('ko', 'its package changed on the phone'), '패키지 파일이 변경되어 꺼짐');
+    assert.equal(Model.localizeError('ko', 'DASH manifest not played: not a static MPD'), 'DASH 음원을 재생할 수 없음: not a static MPD');
+    assert.equal(Model.localizeError('ko', 'not ready in time'), '제한 시간 안에 재생 준비가 완료되지 않음');
+    assert.equal(Model.localizeError('ko', 'answered after 12 s'), '12초 뒤에 응답해 전환 시간을 넘김');
+    assert.equal(Model.localizeError('ko', 'segment init HTTP 403'), '초기화 세그먼트 HTTP 403');
+    assert.equal(Model.localizeError('ko', 'media decode'), '미디어 디코딩 오류');
+    // maskText in statusLine (disabledReason, status.detail, signIn, error).
+    assert.ok(!Model.statusLine('ko', extension({ enabled: false, disabledReason: 'err https://u:p@a.test/x?tok=secret' })).text.includes('secret'));
+    assert.ok(!Model.statusLine('ko', extension({ status: { state: 'down', live: false, detail: 'https://a.test/x?key=secret' } })).text.includes('secret'));
+    assert.ok(!Model.statusLine('ko', extension({ signIn: 'https://a.test/login?code=secret' })).text.includes('secret'));
+    assert.ok(!Model.statusLine('ko', extension({ error: 'failed https://a.test/api?sig=secret' })).text.includes('secret'));
+});
+
+test('async manual scan polls every 250ms, enforces single-flight gate, supports cancel, suppresses maybeAhead and shows background toast', dom, async () => {
+    let polls = 0, canceledOnServer = 0;
+    const h = harness({ routes: (route, body) => {
+        if (route === '/ext/extensions') return [200, { extensions: installed }];
+        if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+        if (route.startsWith('/ext/attempts/latest')) return [200, { attempt: null }];
+        if (route === '/ext/audio/scan') {
+            return [200, { scanId: 'scan-1', trackId: body.track.id, status: 'running', total: 2, completed: 0,
+                items: [{ id: 'x.flac', name: 'Source X', state: 'checking', outcome: null, detail: null, ms: 0, format: null, chosen: false },
+                    { id: 'y.src', name: 'Source Y', state: 'pending', outcome: null, detail: null, ms: 0, format: null, chosen: false }],
+                found: false, audio: null, attempt: null, reason: null, error: null }];
+        }
+        if (route === '/ext/audio/scan/scan-1') {
+            polls++;
+            if (polls === 1) {
+                return [200, { scanId: 'scan-1', trackId: '4uLU6hMCjMI75M1A2tKUQC', status: 'running', total: 2, completed: 1,
+                    items: [{ id: 'x.flac', name: 'Source X', state: 'checking', outcome: null, detail: null, ms: 0, format: null, chosen: false },
+                        { id: 'y.src', name: 'Source Y', state: 'failed', outcome: 'not-found', detail: null, ms: 120, format: null, chosen: false }],
+                    found: false, audio: null, attempt: null, reason: null, error: null }];
+            }
+            return [200, { scanId: 'scan-1', trackId: '4uLU6hMCjMI75M1A2tKUQC', status: 'done', total: 2, completed: 2,
+                items: [{ id: 'x.flac', name: 'Source X', state: 'ok', outcome: 'found', detail: null, ms: 240, format: 'FLAC', chosen: true },
+                    { id: 'y.src', name: 'Source Y', state: 'failed', outcome: 'not-found', detail: null, ms: 120, format: null, chosen: false }],
+                found: true, audio: found('media-scan1', { attempt: { id: 55 } }), attempt: { id: 55, asked: [], chosen: 'x.flac' }, reason: null, error: null }];
+        }
+        if (route === '/ext/audio/scan/scan-1/cancel') { canceledOnServer++; return [200, { scanId: 'scan-1', status: 'canceled' }]; }
+    } });
+    try {
+        await flush();
+        await h.player.openDetails(); await flush();
+        const box = h.modals.at(-1).content;
+        const scanBtn = exact(box, '다시 찾기');
+        click(h.window, scanBtn);
+        click(h.window, scanBtn); // duplicate click blocked by single-flight gate
+        await flush();
+        assert.equal(h.requests.filter(r => r.route === '/ext/audio/scan').length, 1, 'duplicate click is ignored');
+        assert.equal(h.player.snapshot().busy, true);
+        assert.equal(h.player.snapshot().line, '확인 중 (0/2)…');
+        // maybeAhead is suppressed while scanning.
+        h.state.position = 15000; h.tick(); await flush();
+        assert.ok(!h.requests.some(r => r.route === '/ext/audio' && r.body.ahead), 'maybeAhead suppressed during scan');
+        // First 250ms poll advances progress to 1/2.
+        h.runTimers(Model.POLICY.scanPollMs); await flush();
+        assert.equal(h.player.snapshot().line, '확인 중 (1/2)…');
+        // Close modal before completion to verify background Toast + manual switching indicator.
+        h.window.Spicetify.PopupModal.hide();
+        h.runTimers(Model.POLICY.scanPollMs); await flush();
+        assert.equal(h.player.snapshot().mode, 'pending');
+        assert.equal(h.player.snapshot().line, 'Source X에 연결 중…', 'manual switch shows connecting on playbar');
+        // Commit handover -> background Toast shown.
+        const audio = h.audio();
+        audio.duration = 200; audio.fire('loadedmetadata');
+        h.state.position = 15800; audio.readyState = 4; audio.fire('canplay');
+        await flush();
+        assert.equal(h.player.snapshot().mode, 'extension');
+        assert.ok(h.notifications.some(n => !n.isError && n.msg.includes('Source X')), 'background switch toast shown');
+
+        // Start a second scan and cancel via button.
+        polls = 0;
+        await h.player.openDetails(); await flush();
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        const cancelBtn = exact(h.modals.at(-1).content, '취소');
+        assert.ok(cancelBtn, 'cancel button shown while scanning');
+        click(h.window, cancelBtn); await flush();
+        assert.equal(canceledOnServer, 1, 'server cancel endpoint called');
+        assert.equal(h.player.snapshot().busy, false);
+        assert.equal(h.player.snapshot().miss, 'miss_canceled');
+    } finally { h.cleanup(); }
+});
+
+test('Switching state, onplaypause immediate handover commit, pre-metadata error position preservation and attemptId note', dom, async () => {
+    const h = harness({ answers: { [A]: { ...found('media-sw1'), attempt: { id: 88 } } }, engine: { playing: true, position: 5000 },
+        again: { found: false, attempt: { id: 89, asked: [{ extension: 'x.flac', outcome: 'server-down', ms: 10 }], chosen: null, fallback: 'Spotify: no extension had it' } },
+        routes: route => {
+            if (route === '/ext/extensions') return [200, { extensions: installed }];
+            if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+            if (route.startsWith('/ext/attempts/latest')) return [200, { attempt: { id: 88, asked: [{ extension: 'x.flac', outcome: 'found', ms: 50 }], chosen: 'x.flac' } }];
+        } });
+    try {
+        await flush();
+        assert.equal(h.player.snapshot().mode, 'pending');
+        assert.equal(h.player.snapshot().line, 'Spotify', 'auto handover keeps playbar calm');
+        await h.player.openDetails(); await flush();
+        const box = h.modals.at(-1).content;
+        assert.ok(box.textContent.includes('Source X에 연결 중…'), 'details modal shows Switching instead of Spotify');
+        assert.ok(!box.textContent.includes('현재 재생 중: Spotify'));
+        assert.ok(box.querySelector('.hl-ext-sticky-head'), 'sticky header present');
+        assert.ok(box.querySelector('details.hl-ext-diag') && !box.querySelector('details.hl-ext-diag').open, 'diagnostics collapsed by default');
+
+        // Pausing Spotify during pending handover immediately commits paused at engine position (PC-L1).
+        h.state.playing = false; h.state.position = 12000;
+        h.firePlayer('onplaypause');
+        assert.equal(h.player.snapshot().mode, 'extension');
+        assert.equal(h.audio().currentTime, 12);
+
+        // Pre-metadata error preserves startAt position (30s) and forwards attemptId=88, settling miss on retry failure.
+        h.state.position = 30000;
+        h.changeSong(A, 'Song A'); await flush();
+        // Force paused startNow at 30s without firing loadedmetadata (audio.currentTime remains 0 while startAt=30).
+        h.audio().currentTime = 0; h.audio().error = { code: 3 }; h.audio().fire('error');
+        await flush();
+        assert.equal(h.player.snapshot().mode, 'spotify');
+        assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'engine-seek' && c[1] === 30000), 'pre-metadata error preserved 30s position');
+        assert.ok(h.notes().some(n => n.attemptId === 88 && n.open && !n.open.ok), 'attemptId forwarded to /ext/attempts/note');
+        assert.equal(h.player.snapshot().miss, 'miss_server_down', 'retry failure settled miss reason');
+    } finally { h.cleanup(); }
+});
+
+test('1-click CTA deep-links into openManager, storeRow handles Space, and settingsForm hybrid save fixes A->B->A and Default reset bugs', dom, async () => {
+    let extState = [
+        extension({ id: 'x.flac', name: 'Source X', status: { state: 'signed-out', live: false, detail: 'Sign in needed' },
+            settings: [
+                setting('quality', 'choice', { options: ['Hi-Res', 'FLAC'], default: 'FLAC', set: true, value: 'Hi-Res' }),
+                setting('gapless', 'toggle', { default: false, set: false, value: false }),
+                setting('host', 'text', { default: 'default.host', set: true, value: 'custom.host' }),
+                setting('login', 'button', { label: 'Sign in' }),
+            ] }),
+    ];
+    let refreshedAfterPress = false;
+    const h = harness({ routes: (route, body) => {
+        if (route === '/ext/extensions') return [200, { extensions: extState }];
+        if (route === '/ext/order') return [200, { order: ['x.flac', 'spotify'], asked: ['x.flac', 'spotify'], session: null }];
+        if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+        if (route === '/ext/store') return [200, storeAnswer()];
+        if (route.startsWith('/ext/attempts/latest')) {
+            return [200, { attempt: { id: 10, asked: [{ extension: 'x.flac', outcome: 'sign-in', ms: 15 }], chosen: null, fallback: 'Spotify: no extension had it' } }];
+        }
+        if (route === '/ext/extensions/x.flac/settings') {
+            if (body.press === 'login') {
+                refreshedAfterPress = true;
+                extState = [extension({ ...extState[0], status: null })];
+            }
+            return [200, { extension: extState[0] }];
+        }
+    } });
+    try {
+        await flush();
+        await h.player.openDetails(); await flush();
+        const details = h.modals.at(-1).content;
+        const cta = exact(details, '설정/로그인 열기');
+        assert.ok(cta, 'sign-in banner renders 1-click CTA');
+        click(h.window, cta); await flush();
+        const mgr = h.modals.at(-1).content;
+        const card = mgr.querySelector('[data-extension-id="x.flac"]');
+        assert.ok(card.classList.contains('hl-ext-highlight'), 'deep-linked extension card is highlighted');
+        const textInput = card.querySelector('input[type="text"]');
+        assert.ok(textInput, 'settings auto-expanded via openManager deep link');
+        assert.equal(textInput.value, 'custom.host');
+
+        // Toggle auto-saves immediately.
+        const toggles = [...card.querySelectorAll('input[type="checkbox"]')];
+        const gapless = toggles.at(-1);
+        gapless.checked = true; gapless.dispatchEvent(new h.window.Event('change'));
+        await flush();
+        assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { gapless: true } });
+
+        // Bug 1 (A -> B -> A): edit text to B, save, edit back to A, save -> both must be sent!
+        textInput.value = 'b.host'; textInput.dispatchEvent(new h.window.Event('input'));
+        assert.equal(card.querySelector('.hl-ext-dirty').hidden, false, 'unsaved badge shown for text edit');
+        click(h.window, exact(card, '저장')); await flush();
+        assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { host: 'b.host' } });
+        assert.equal(card.querySelector('.hl-ext-dirty').hidden, true, 'unsaved badge cleared after save');
+        textInput.value = 'custom.host'; textInput.dispatchEvent(new h.window.Event('input'));
+        click(h.window, exact(card, '저장')); await flush();
+        assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { host: 'custom.host' } }, 'A -> B -> A second edit is sent');
+
+        // Bug 2 (Default button): updates UI value immediately, saves null, clears reset so subsequent edit is not ignored!
+        const defaultBtns = [...card.querySelectorAll('button')].filter(b => b.textContent === '기본값' && !b.hidden);
+        const hostDefault = defaultBtns.at(-1);
+        click(h.window, hostDefault); await flush();
+        assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { host: null } });
+        assert.equal(textInput.value, 'default.host', 'Default updates UI input value immediately');
+        textInput.value = 'after-reset.host'; textInput.dispatchEvent(new h.window.Event('input'));
+        click(h.window, exact(card, '저장')); await flush();
+        assert.deepEqual(h.requests.filter(r => r.route === '/ext/extensions/x.flac/settings').at(-1).body, { values: { host: 'after-reset.host' } }, 'subsequent edit after Default is sent');
+
+        // press (Sign in) automatically refreshes extension card status.
+        assert.ok(card.querySelector('[data-testid="ext-status"]').textContent.includes('비활성'));
+        click(h.window, exact(card, 'Sign in')); await flush();
+        assert.equal(refreshedAfterPress, true);
+        assert.equal(card.querySelector('[data-testid="ext-status"]').textContent, '실행 중', 'card status refreshed after press');
+
+        // storeRow supports Space key activation (PC-M5).
+        click(h.window, exact(mgr, '스토어')); await flush();
+        const row = mgr.querySelector('[data-id="o.one"]');
+        row.dispatchEvent(Object.assign(new h.window.Event('keydown'), { key: ' ' }));
+        await flush();
+        assert.ok(mgr.textContent.includes('스토어로 돌아가기'), 'Space key opens store entry page');
+    } finally { h.cleanup(); }
+});
+
+test('post-scan remote/linkBusy guard, 8s handover timeout, other-extension retry name update, onSong message reset, focusOrder CTA and error URL masking', dom, async () => {
+    let linkIsBusy = false, releaseScan;
+    const h = harness({
+        answers: { [A]: found('media-to1') },
+        engine: { playing: true, position: 1000 },
+        again: { found: true, attempt: { id: 91 }, extension: 'alt.src', name: 'Alt Source', stream: found('media-alt1').stream },
+        routes: (route, body) => {
+            if (route === '/ext/extensions') return [200, { extensions: installed }];
+            if (route === '/ext/order') return [200, { order: ['spotify', 'x.flac'], asked: ['spotify'], session: null }];
+            if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+            if (route.startsWith('/ext/attempts/latest')) {
+                return [200, { attempt: { id: 12, asked: [{ extension: 'x.flac', outcome: 'skipped', ms: 0, skippedReason: 'below Spotify' }], chosen: null, fallback: 'Spotify: no source to ask' } }];
+            }
+            if (route === '/ext/audio/scan') return new Promise(resolve => { releaseScan = () => resolve([200, { scanId: 's-rem', trackId: body.track.id, status: 'done', total: 1, completed: 1, items: [], found: true, audio: found('media-rem1'), attempt: { id: 13 }, reason: null, error: null }]); });
+            if (route === '/ext/audio/pick') return [500, { error: 'boom https://u:p@secret.test/p?tok=hide' }];
+        },
+    });
+    try {
+        await flush();
+        // 8s handover timeout settles miss_stream_open_failed and gives back to Spotify.
+        assert.equal(h.player.snapshot().mode, 'pending');
+        h.runTimers(Model.POLICY.handoverMs); await flush();
+        assert.equal(h.player.snapshot().mode, 'spotify');
+        assert.equal(h.player.snapshot().miss, 'miss_stream_open_failed');
+
+        // BELOW_SPOTIFY banner offers 1-click "소스 순서 변경" CTA deep-linking to orderCard.
+        await h.player.openDetails(); await flush();
+        const details = h.modals.at(-1).content;
+        const orderCta = exact(details, '소스 순서 변경');
+        assert.ok(orderCta, 'below-Spotify banner renders focusOrder CTA');
+        click(h.window, orderCta); await flush();
+        assert.ok(h.modals.at(-1).content.querySelector('[data-section="order"].hl-ext-highlight'), 'orderCard highlighted via focusOrder');
+
+        // Masking in pick error + onSong resets pickMessage/searchMessage.
+        await h.player.openDetails(); await flush();
+        click(h.window, h.modals.at(-1).content.querySelector('button.hl-ext-choice')); await flush();
+        assert.ok(!h.modals.at(-1).content.textContent.includes('tok=hide'), 'pick error masks URL query/userinfo');
+        h.changeSong(A, 'Song A'); await flush();
+        h.runTimers(Model.POLICY.handoverMs); await flush();
+
+        // Post-scan remote() re-validation prevents local <audio> start.
+        await h.player.openDetails(); await flush();
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        h.window.Spicetify.Platform.ConnectAPI.state.activeDevice.isLocal = false;
+        const beforeAudioSrc = h.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length;
+        releaseScan(); await flush();
+        assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length, beforeAudioSrc, 'remote device prevents starting local audio after scan');
+        assert.equal(h.player.snapshot().miss, 'miss_remote');
+        h.window.Spicetify.Platform.ConnectAPI.state.activeDevice.isLocal = true;
+
+        // Retry succeeding from another extension updates names map and plays the new source.
+        h.state.playing = false;
+        h.changeSong(A, 'Song A'); await flush();
+        assert.equal(h.player.snapshot().mode, 'extension');
+        h.audio().error = { code: 4 }; h.audio().fire('error'); await flush();
+        assert.equal(h.player.snapshot().answer.extension, 'alt.src');
+        assert.equal(h.player.snapshot().line, 'Alt Source · FLAC · 24-bit · 96 kHz');
+    } finally { h.cleanup(); }
+});
+
+test('P1-1, P1-4, P2-1: DASH refusal classification, Stage 1 not-needed localization, and pick codec refusal classification', () => {
+    // P1-1: stale attempt with chosen != null & open == null still classifies as miss_stream_open_failed when scanReason is not-playable.
+    assert.equal(Model.missReason({ id: 9, chosen: 'x.flac', open: null, fallback: null, asked: [{ extension: 'x.flac', outcome: 'found', ms: 10 }] }, { scanReason: 'not-playable' }),
+        'miss_stream_open_failed');
+    assert.equal(Model.missReason(null, { scanReason: 'not-playable' }), 'miss_stream_open_failed');
+    // Updated attempt from helper with open.ok=false also classifies as miss_stream_open_failed.
+    assert.equal(Model.missReason({ id: 9, chosen: 'x.flac', open: { ok: false, ms: 0, error: 'DASH manifest not played: not a static MPD' }, fallback: 'Spotify', asked: [] }),
+        'miss_stream_open_failed');
+
+    // P1-4: Stage 1 new string + legacy string both localize cleanly in ko and en.
+    assert.equal(Model.note('ko', 'not needed: another source answered first'), '다른 소스에서 먼저 찾아 건너뜀');
+    assert.equal(Model.note('en', 'not needed: another source answered first'), 'skipped: another source answered first');
+    assert.equal(Model.note('ko', 'not needed: a source above answered'), '다른 소스에서 먼저 찾아 건너뜀');
+    assert.equal(Model.classifyAsk({ outcome: 'skipped', skippedReason: 'not needed: another source answered first' }), 'not_needed');
+
+    // P2-1: pick codec refusal prefix ("picked in the player for this session; not playable here: ...") classifies as miss_format (not miss_no_source).
+    assert.equal(Model.missReason({
+        chosen: null,
+        asked: [{ extension: 'x.flac', outcome: 'skipped', skippedReason: 'picked in the player for this session; not playable here: aac is not one of flac, opus, mp3, vorbis', ms: 12 }],
+        fallback: 'Spotify: no extension had it',
+    }), 'miss_format');
+    assert.equal(Model.missReason({
+        chosen: null,
+        asked: [{ extension: 'x.flac', outcome: 'skipped', skippedReason: 'picked in the player for this session; not playable here: its audio is encrypted (transform), which the PC does not decrypt', ms: 12 }],
+        fallback: 'Spotify: no extension had it',
+    }), 'miss_encrypted');
+});
+
+test('P1-1 & P1-2: scanCards never leave stale green Connected badge after 8s timeout, stream open failure, DASH refusal, or Spotify pick', dom, async () => {
+    let scanReply = null, latestAttempt = null;
+    const h = harness({
+        answers: {},
+        engine: { playing: true, position: 1000 },
+        again: { found: false, attempt: { id: 52, chosen: null, asked: [{ extension: 'x.flac', outcome: 'not-found', ms: 5 }], fallback: 'Spotify: no extension had it' } },
+        routes: (route, body) => {
+            if (route === '/ext/extensions') return [200, { extensions: installed }];
+            if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+            if (route.startsWith('/ext/attempts/latest')) return [200, { attempt: latestAttempt }];
+            if (route === '/ext/audio/scan') return [200, scanReply(body)];
+            if (route === '/ext/audio/pick') return [200, { found: false, reason: 'spotify-picked' }];
+            if (route.startsWith('/ext/media/')) return [403, {}];
+        },
+    });
+    try {
+        await flush();
+        // 1) Scan succeeds -> enters pending handover -> 8s timeout falls back to Spotify -> card must show warning badge, NOT Connected.
+        latestAttempt = { id: 50, chosen: 'x.flac', asked: [{ extension: 'x.flac', outcome: 'found', ms: 10 }], open: null, fallback: null };
+        scanReply = body => ({
+            scanId: 's-p12-to', trackId: body.track.id, status: 'done', total: 1, completed: 1,
+            items: [{ id: 'x.flac', name: 'Source X', state: 'ok', outcome: 'found', detail: null, ms: 10, format: 'FLAC', chosen: true }],
+            found: true, audio: { ...found('media-p12-1'), attempt: latestAttempt }, attempt: latestAttempt, reason: null, error: null,
+        });
+        await h.player.openDetails(); await flush();
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        assert.equal(h.player.snapshot().mode, 'pending');
+        assert.ok(h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]').textContent.includes('Source X에 연결 중…'));
+
+        h.runTimers(Model.POLICY.handoverMs); await flush();
+        assert.equal(h.player.snapshot().mode, 'spotify');
+        const timeoutCard = h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]');
+        assert.ok(!timeoutCard.textContent.includes('연결됨'), 'timeout must not leave Connected badge');
+        assert.ok(timeoutCard.querySelector('.hl-ext-pill-warn')?.textContent.includes('재생 열기 실패'), 'timeout shows warning badge');
+        assert.ok(timeoutCard.textContent.includes('제한 시간 안에 재생 준비가 완료되지 않음'), 'timeout card shows localized error');
+
+        // 2) Scan succeeds -> stream open fails with 403 -> giveBack clears switchedToId -> card shows warning badge, NOT Connected.
+        h.state.playing = false;
+        latestAttempt = { id: 51, chosen: 'x.flac', asked: [{ extension: 'x.flac', outcome: 'found', ms: 10 }], open: { ok: false, ms: 12, httpStatus: 403, error: 'media error' }, fallback: 'Spotify' };
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        assert.equal(h.player.snapshot().mode, 'extension');
+        assert.ok(h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]').textContent.includes('연결됨'));
+        h.audio().error = { code: 4 }; h.audio().fire('error'); await flush();
+        assert.equal(h.player.snapshot().mode, 'spotify');
+        const failCard = h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]');
+        assert.ok(!failCard.textContent.includes('연결됨'), 'open failure must not leave Connected badge');
+        assert.ok(failCard.querySelector('.hl-ext-pill-warn'), 'open failure shows warning badge');
+
+        // 3) Scan succeeds -> user explicitly switches back to Spotify (giveBack without error) -> card shows Available, NOT Connected.
+        latestAttempt = { id: 53, chosen: 'x.flac', asked: [{ extension: 'x.flac', outcome: 'found', ms: 10 }], open: { ok: true, ms: 5 }, fallback: null };
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        assert.equal(h.player.snapshot().mode, 'extension');
+        const spotifyChoice = [...h.modals.at(-1).content.querySelectorAll('button.hl-ext-choice')].find(b => b.textContent.includes('Spotify'));
+        click(h.window, spotifyChoice); await flush();
+        assert.equal(h.player.snapshot().mode, 'spotify');
+        const afterSpotifyCard = h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]');
+        assert.ok(!afterSpotifyCard.textContent.includes('연결됨'), 'switching back to Spotify clears Connected badge');
+        assert.ok(afterSpotifyCard.textContent.includes('사용 가능'), 'non-error switch back to Spotify shows Available');
+
+        // 4) DASH refusal during manual scan classifies as miss_stream_open_failed (not miss_none) and renders warning card.
+        latestAttempt = { id: 54, chosen: 'x.flac', asked: [{ extension: 'x.flac', outcome: 'found', ms: 10 }], open: { ok: false, ms: 0, error: 'DASH manifest not played: not a static MPD' }, fallback: 'Spotify' };
+        scanReply = body => ({
+            scanId: 's-p11-dash', trackId: body.track.id, status: 'done', total: 1, completed: 1,
+            items: [{ id: 'x.flac', name: 'Source X', state: 'ok', outcome: 'found', detail: null, ms: 10, format: 'FLAC', chosen: false }],
+            found: false, audio: null, attempt: latestAttempt, reason: 'not-playable', error: null,
+        });
+        click(h.window, exact(h.modals.at(-1).content, '다시 찾기')); await flush();
+        assert.equal(h.player.snapshot().miss, 'miss_stream_open_failed', 'DASH refusal in scan is miss_stream_open_failed, not miss_none');
+        const dashCard = h.modals.at(-1).content.querySelector('[data-extension-id="x.flac"]');
+        assert.ok(!dashCard.textContent.includes('연결됨'));
+        assert.ok(dashCard.querySelector('.hl-ext-pill-warn')?.textContent.includes('재생 열기 실패'));
+        assert.ok(dashCard.textContent.includes('DASH 음원을 재생할 수 없음: not a static MPD'));
+    } finally { h.cleanup(); }
+});
+
+test('P1-3, P2-3, P3-2: Default reset keeps dirtyBadge hidden, collapsing/re-expanding settings keeps updated values, and failed toggle/choice reverts DOM', dom, async () => {
+    let failNextSave = false;
+    let extState = extension({
+        id: 'x.flac', name: 'Source X',
+        settings: [
+            setting('quality', 'choice', { options: ['Hi-Res', 'FLAC'], default: 'FLAC', set: false, value: 'FLAC' }),
+            setting('gapless', 'toggle', { default: false, set: false, value: false }),
+            setting('host', 'text', { default: 'default.host', set: true, value: 'custom.host' }),
+            setting('port', 'number', { default: 3000, set: true, value: 8080 }),
+        ],
+    });
+    const h = harness({ routes: (route, body) => {
+        if (route === '/ext/extensions') return [200, { extensions: [extState] }];
+        if (route === '/ext/order') return [200, { order: ['x.flac', 'spotify'], asked: ['x.flac', 'spotify'], session: null }];
+        if (route === '/ext/extensions/x.flac/settings') {
+            if (failNextSave) { failNextSave = false; return [500, { error: 'disk-full' }]; }
+            const updatedSettings = extState.settings.map(s => {
+                if (!Object.prototype.hasOwnProperty.call(body.values || {}, s.key)) return s;
+                const v = body.values[s.key];
+                return v === null ? { ...s, set: false, value: s.default } : { ...s, set: true, value: v };
+            });
+            extState = extension({ ...extState, settings: updatedSettings });
+            return [200, { extension: extState }];
+        }
+    } });
+    try {
+        await flush();
+        await h.player.openManager(); await flush();
+        const mgr = h.modals.at(-1).content;
+        const card = mgr.querySelector('[data-extension-id="x.flac"]');
+        const settingsBtn = card.querySelector('[data-focus-key="ext-settings-x.flac"]');
+        click(h.window, settingsBtn); await flush();
+
+        // P1-3: clicking Default on saved text & number fields must update DOM and leave dirtyBadge hidden.
+        const textInput = card.querySelector('input[type="text"]');
+        const numInput = card.querySelector('input[type="number"]');
+        assert.equal(textInput.value, 'custom.host');
+        assert.equal(numInput.value, '8080');
+        const hostReset = textInput.parentElement.querySelector('button');
+        click(h.window, hostReset); await flush();
+        assert.equal(textInput.value, 'default.host');
+        assert.equal(card.querySelector('.hl-ext-dirty').hidden, true, 'P1-3: dirtyBadge stays hidden after text Default reset');
+
+        const portReset = numInput.parentElement.querySelector('button');
+        click(h.window, portReset); await flush();
+        assert.equal(numInput.value, '3000');
+        assert.equal(card.querySelector('.hl-ext-dirty').hidden, true, 'P1-3: dirtyBadge stays hidden after number Default reset');
+
+        // P2-3: save toggle + text, then collapse and re-expand Settings without closing manager -> updated values persist!
+        const gapless = [...card.querySelectorAll('input[type="checkbox"]')].at(-1);
+        gapless.checked = true; gapless.dispatchEvent(new h.window.Event('change')); await flush();
+        textInput.value = 'fresh.host'; textInput.dispatchEvent(new h.window.Event('input'));
+        click(h.window, exact(card, '저장')); await flush();
+        click(h.window, settingsBtn); // collapse
+        click(h.window, settingsBtn); // re-expand
+        await flush();
+        const reopenedText = card.querySelector('input[type="text"]');
+        const reopenedGapless = [...card.querySelectorAll('input[type="checkbox"]')].at(-1);
+        assert.equal(reopenedText.value, 'fresh.host', 'P2-3: re-expanded settings keeps saved text value');
+        assert.equal(reopenedGapless.checked, true, 'P2-3: re-expanded settings keeps saved toggle value');
+
+        // P3-2: failed saveImmediate on toggle and choice reverts DOM values back to previously saved values.
+        failNextSave = true;
+        reopenedGapless.checked = false; reopenedGapless.dispatchEvent(new h.window.Event('change')); await flush();
+        assert.equal(reopenedGapless.checked, true, 'P3-2: failed toggle reverts DOM checked state');
+
+        const reopenedSelect = card.querySelector('select');
+        assert.equal(reopenedSelect.value, 'FLAC');
+        failNextSave = true;
+        reopenedSelect.querySelector('[selected]').removeAttribute('selected');
+        reopenedSelect.querySelector('option[value="Hi-Res"]').setAttribute('selected', '');
+        reopenedSelect.value = 'Hi-Res';
+        reopenedSelect.dispatchEvent(new h.window.Event('change')); await flush();
+        assert.equal(reopenedSelect.value, 'FLAC', 'P3-2: failed choice reverts DOM select value');
+    } finally { h.cleanup(); }
+});
+
+test('P2-2, P2-4, P3-1: failed() guards against yieldToLink/remote/dispose, onSong() guards during readState(), and handover wait timer clears on pause', dom, async () => {
+    // Part A (P2-2): failed() awaiting /ext/audio/again must NOT start local audio after yieldToLink() or remote switch.
+    let releaseAgain, linkIsBusy = false;
+    const h1 = harness({
+        answers: { [A]: found('media-p22-a') },
+        engine: { playing: false, position: 5000 },
+        linkBusy: () => linkIsBusy,
+        routes: route => {
+            if (route === '/ext/audio/again') return new Promise(resolve => { releaseAgain = () => resolve([200, found('media-p22-retry')]); });
+        },
+    });
+    try {
+        await flush();
+        assert.equal(h1.player.snapshot().mode, 'extension');
+        const srcCountBefore = h1.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length;
+        h1.audio().error = { code: 2 }; h1.audio().fire('error');
+        await flush();
+        // Yield to YouTube link while /ext/audio/again is still in flight.
+        linkIsBusy = true;
+        h1.player.yieldToLink();
+        assert.equal(h1.player.snapshot().mode, 'spotify');
+        releaseAgain(); await flush();
+        assert.equal(h1.player.snapshot().mode, 'spotify', 'P2-2: yieldToLink blocks stale /ext/audio/again from resuming');
+        assert.equal(h1.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length, srcCountBefore, 'P2-2: no new audio src loaded after yieldToLink');
+
+        // Also test remote() transition during /ext/audio/again wait.
+        linkIsBusy = false;
+        h1.changeSong(A, 'Song A'); await flush();
+        assert.equal(h1.player.snapshot().mode, 'extension');
+        const srcCountBeforeRemote = h1.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length;
+        h1.audio().error = { code: 2 }; h1.audio().fire('error');
+        await flush();
+        h1.window.Spicetify.Platform.ConnectAPI.state.activeDevice.isLocal = false;
+        releaseAgain(); await flush();
+        assert.equal(h1.calls.filter(c => Array.isArray(c) && c[0] === 'audio-src').length, srcCountBeforeRemote, 'P2-2: remote device blocks /ext/audio/again audio load');
+    } finally { h1.cleanup(); }
+
+    // Part A2 (P2-2): dispose() while probeMedia is pending prevents calling /ext/audio/again.
+    let releaseProbe;
+    const h1b = harness({
+        answers: { [A]: found('media-p22-probe') },
+        engine: { playing: false, position: 5000 },
+        routes: route => {
+            if (route.startsWith('/ext/media/')) return new Promise(resolve => { releaseProbe = () => resolve([403, {}]); });
+        },
+    });
+    try {
+        await flush();
+        assert.equal(h1b.player.snapshot().mode, 'extension');
+        h1b.audio().error = { code: 2 }; h1b.audio().fire('error');
+        await flush();
+        const againBeforeDispose = h1b.requests.filter(r => r.route === '/ext/audio/again').length;
+        h1b.player.dispose();
+        releaseProbe(); await flush();
+        assert.equal(h1b.requests.filter(r => r.route === '/ext/audio/again').length, againBeforeDispose, 'P2-2: dispose during probeMedia prevents /ext/audio/again');
+    } finally { h1b.cleanup(); }
+
+    // Part B (P2-4): onSong() awaiting readState() must abort if user triggers searchAgain() in the meantime.
+    let releaseState, stateCalls = 0;
+    const h2 = harness({
+        answers: { [B]: found('media-p24-auto') },
+        engine: { playing: false, position: 0 },
+        routes: (route, body) => {
+            if (route === '/ext/state') {
+                stateCalls++;
+                // Startup readState fails so state stays null; the next onSong() awaits /ext/state.
+                if (stateCalls === 1) return [503, {}];
+                return new Promise(resolve => { releaseState = () => resolve([200, { available: true, installed: true, audio: true, running: true }]); });
+            }
+            if (route === '/ext/extensions') return [200, { extensions: installed }];
+            if (route === '/ext/session') return [200, { source: null, choices: ['x.flac', 'spotify'] }];
+            if (route.startsWith('/ext/attempts/latest')) return [200, { attempt: null }];
+            if (route === '/ext/audio/scan') return [200, { scanId: 's-p24', trackId: body.track.id, status: 'running', total: 1, completed: 0, items: [], found: false, audio: null, attempt: null, reason: null, error: null }];
+            if (route === '/ext/audio/scan/s-p24') return [200, { scanId: 's-p24', trackId: B, status: 'running', total: 1, completed: 0, items: [], found: false, audio: null, attempt: null, reason: null, error: null }];
+            if (route === '/ext/audio/scan/s-p24/cancel') return [200, { scanId: 's-p24', trackId: B, status: 'canceled', total: 1, completed: 0, items: [], found: false, audio: null, attempt: null, reason: 'canceled', error: null }];
+        },
+    });
+    try {
+        await flush();
+        const autoBefore = h2.requests.filter(r => r.route === '/ext/audio').length;
+        h2.changeSong(B, 'Song B');
+        await flush();
+        assert.ok(releaseState, 'onSong is awaiting readState()');
+        await h2.player.openDetails(); await flush();
+        click(h2.window, exact(h2.modals.at(-1).content, '다시 찾기'));
+        await flush();
+        assert.equal(h2.player.snapshot().busy, true, 'manual scan started while onSong awaited readState');
+        releaseState();
+        await flush();
+        assert.equal(h2.requests.filter(r => r.route === '/ext/audio').length, autoBefore, 'P2-4: onSong did not fire competing /ext/audio during active scan');
+    } finally { h2.cleanup(); }
+
+    // Part C (P3-1): pausing Spotify while handover 'wait' timer is armed clears the timer and stays paused.
+    const h3 = harness({
+        answers: { [A]: found('media-p31') },
+        engine: { playing: true, position: 5000 },
+    });
+    try {
+        await flush();
+        assert.equal(h3.player.snapshot().mode, 'pending');
+        // Audio is 0.8s ahead of engine (5.8s vs 5.0s) -> handoverStep returns { action: 'wait', ms: 800 }.
+        h3.audio().readyState = 4;
+        h3.audio().currentTime = 5.8;
+        h3.audio().fire('canplay');
+        assert.equal(h3.player.snapshot().mode, 'pending', 'still waiting on handover wait timer');
+        assert.equal(h3.audio().paused, true, 'audio paused during wait step');
+        // User pauses Spotify while wait timer is armed!
+        h3.state.playing = false;
+        h3.state.position = 5200;
+        h3.firePlayer('onplaypause');
+        assert.equal(h3.player.snapshot().mode, 'extension', 'P3-1: pausing during wait step immediately commits paused');
+        assert.equal(h3.player.snapshot().intent, false);
+        assert.equal(h3.audio().paused, true);
+        // Fire all pending timers: the cleared wait timer must NOT call commit(true) or unpause audio!
+        h3.runTimers();
+        await flush();
+        assert.equal(h3.player.snapshot().intent, false, 'P3-1: cleared wait timer never resumed playback');
+        assert.equal(h3.audio().paused, true, 'P3-1: audio stays paused after wait timer window passes');
+    } finally { h3.cleanup(); }
 });

@@ -29,8 +29,9 @@ FORWARD = {
     'GET': ('/v1/health', '/v1/extensions', '/v1/order', '/v1/session', '/v1/attempts/latest', '/v1/store',
             '/v1/store/downloads'),
     'POST': ('/v1/install/preview', '/v1/install/confirm', '/v1/order', '/v1/audio', '/v1/audio/pick',
-             '/v1/audio/again', '/v1/attempts/note', '/v1/session', '/v1/store/repos', '/v1/store/install'),
+             '/v1/audio/again', '/v1/audio/scan', '/v1/attempts/note', '/v1/session', '/v1/store/repos', '/v1/store/install'),
 }
+SCAN_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 # The only queries passed on: a song id for its last attempt, the store's Refresh, a GitHub repository for its download count.
 QUERIES = {
     '/v1/attempts/latest': re.compile(r'track=[^&]*'),
@@ -413,45 +414,95 @@ class ExtensionHost:
                 return base
             allowed = QUERIES.get(base)
             return path if method == 'GET' and allowed and allowed.fullmatch(query) else None
+        if query:
+            return None
         parts = base.split('/')
         if method == 'POST' and len(parts) == 5 and parts[1:3] == ['v1', 'extensions'] and parts[4] in EXTENSION_ACTIONS \
                 and EXTENSION_ID.fullmatch(parts[3]):
             return base
+        if method == 'GET' and len(parts) == 5 and parts[1:4] == ['v1', 'audio', 'scan'] and SCAN_ID.fullmatch(parts[4]):
+            return base
+        if method == 'POST' and len(parts) == 6 and parts[1:4] == ['v1', 'audio', 'scan'] and parts[5] == 'cancel' \
+                and SCAN_ID.fullmatch(parts[4]):
+            return base
         return None
 
-    def relay(self, method, path, body=None):
-        """Forward a page request; audio answers get a helper media address instead of the source's."""
-        if method == 'POST' and path in ('/v1/audio', '/v1/audio/pick', '/v1/audio/again') and isinstance(body, dict):
-            body = {**body, 'accept': ACCEPT}
-        status, value = self.call(method, path, body)
-        stream = value.get('stream') if isinstance(value, dict) and value.get('found') else None
+    def _wrap_audio(self, payload, track_id=None, attempt_id=None, attempt=None):
+        """Replace upstream media url/headers/manifest with a helper media token so upstream secrets never reach the page."""
+        stream = payload.get('stream') if isinstance(payload, dict) and payload.get('found') else None
         if not isinstance(stream, dict):
-            return status, value
+            return payload
         kept = {k: v for k, v in stream.items() if k not in ('url', 'headers', 'manifest')}
         if isinstance(stream.get('manifest'), str):
             # A DASH answer: the page gets the segment plan and one helper address; the segments' addresses stay here.
             try:
                 dash, entry = dash_plan(stream['manifest'], self.check_host)
             except DashRefused as refusal:
-                self._note_refused(body, str(refusal))
-                return status, {**value, 'found': False, 'reason': 'not-playable', 'stream': None}
-            return status, {**value, 'stream': {**kept, 'dash': dash, 'media': '/ext/media/' + self.register({**stream, 'dash': entry})}}
+                base_attempt = attempt if isinstance(attempt, dict) else payload.get('attempt')
+                updated_attempt = self._note_refused(track_id, str(refusal), attempt_id=attempt_id, attempt=base_attempt)
+                return {**payload, 'found': False, 'reason': 'not-playable', 'stream': None, 'attempt': updated_attempt}
+            return {**payload, 'stream': {**kept, 'dash': dash, 'media': '/ext/media/' + self.register({**stream, 'dash': entry})}}
         if isinstance(stream.get('url'), str):
-            value = {**value, 'stream': {**kept, 'media': '/ext/media/' + self.register(stream)}}
-        return status, value
+            return {**payload, 'stream': {**kept, 'media': '/ext/media/' + self.register(stream)}}
+        return {**payload, 'stream': kept}
 
-    def _note_refused(self, body, reason):
+    def relay(self, method, path, body=None):
+        """Forward a page request; audio answers (including async scan snapshots) get a helper media address instead of the source's."""
+        if method == 'POST' and path in ('/v1/audio', '/v1/audio/pick', '/v1/audio/again', '/v1/audio/scan') and isinstance(body, dict):
+            body = {**body, 'accept': ACCEPT}
+        status, value = self.call(method, path, body)
+        if not isinstance(value, dict):
+            return status, value
+        track_id = body.get('track', {}).get('id') if isinstance(body, dict) and isinstance(body.get('track'), dict) else None
+        if path == '/v1/audio/scan' or path.startswith('/v1/audio/scan/'):
+            audio = value.get('audio')
+            if isinstance(audio, dict):
+                scan_track = value.get('trackId') if isinstance(value.get('trackId'), str) else track_id
+                attempt = value.get('attempt') if isinstance(value.get('attempt'), dict) else audio.get('attempt')
+                attempt_id = attempt.get('id') if isinstance(attempt, dict) and isinstance(attempt.get('id'), int) else None
+                wrapped = self._wrap_audio(audio, track_id=scan_track, attempt_id=attempt_id, attempt=attempt)
+                if not wrapped.get('found'):
+                    updated_attempt = wrapped.get('attempt') if isinstance(wrapped.get('attempt'), dict) else attempt
+                    items = value.get('items')
+                    if isinstance(items, list):
+                        refused_ext = audio.get('extension') if isinstance(audio.get('extension'), str) else None
+                        cleaned_items = [
+                            ({**item, 'chosen': False}
+                             if isinstance(item, dict) and item.get('chosen') and (refused_ext is None or item.get('id') == refused_ext)
+                             else item)
+                            for item in items
+                        ]
+                        value = {**value, 'found': False, 'audio': None, 'reason': wrapped.get('reason') or 'not-playable',
+                                 'attempt': updated_attempt, 'items': cleaned_items}
+                    else:
+                        value = {**value, 'found': False, 'audio': None, 'reason': wrapped.get('reason') or 'not-playable',
+                                 'attempt': updated_attempt}
+                else:
+                    value = {**value, 'audio': wrapped}
+            return status, value
+        attempt = value.get('attempt')
+        attempt_id = attempt.get('id') if isinstance(attempt, dict) and isinstance(attempt.get('id'), int) else None
+        return status, self._wrap_audio(value, track_id=track_id, attempt_id=attempt_id, attempt=attempt)
+
+    def _note_refused(self, track_id, reason, attempt_id=None, attempt=None):
         """Why the source's manifest was not played, on its attempt ("Why this source?"); Spotify plays the song."""
-        track = body.get('track') if isinstance(body, dict) else None
-        if not isinstance(track, dict) or not isinstance(track.get('id'), str):
-            return
+        open_note = {'ok': False, 'ms': 0, 'error': 'DASH manifest not played: ' + reason}
+        local_attempt = ({**attempt, 'open': open_note, 'fallback': 'Spotify'}
+                         if isinstance(attempt, dict)
+                         else {'open': open_note, 'fallback': 'Spotify'})
+        if not isinstance(track_id, str) or not track_id:
+            return local_attempt
+        payload = {'trackId': track_id, 'fallback': 'Spotify', 'open': open_note}
+        if isinstance(attempt_id, int) and attempt_id > 0:
+            payload['attemptId'] = attempt_id
         try:
             # Short: the page waits on this answer, and the note is only the reason shown later.
-            self.call('POST', '/v1/attempts/note', {'trackId': track['id'], 'fallback': 'Spotify',
-                                                    'open': {'ok': False, 'ms': 0, 'error': 'DASH manifest not played: ' + reason}},
-                      timeout=3)
+            status, body = self.call('POST', '/v1/attempts/note', payload, timeout=3)
+            if status == 200 and isinstance(body, dict) and isinstance(body.get('attempt'), dict):
+                return body['attempt']
         except RunnerUnavailable:
             pass
+        return local_attempt
 
     def register(self, stream):
         """A helper address for a stream: its url, or a DASH plan's addresses (`dash`), with the extension's headers."""
