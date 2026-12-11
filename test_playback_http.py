@@ -171,6 +171,7 @@ class ExtensionMediaRouteTests(unittest.TestCase):
         (area / 'runner.py').write_text(fakes.FAKE_RUNNER, encoding='utf-8')
         host = extension_host.ExtensionHost('0.0-test', data=area / 'data', command=[sys.executable, str(area / 'runner.py')],
                                             check_host=lambda name: name == '127.0.0.1')
+        self.host = host
         self.addCleanup(host.stop)
         source =http.server.ThreadingHTTPServer(('127.0.0.1', 0), fakes.Source)
         threading.Thread(target=source.serve_forever, daemon=True).start()
@@ -278,6 +279,77 @@ class ExtensionMediaRouteTests(unittest.TestCase):
         self.assertEqual(False, bad_scan['items'][0]['chosen'])
         self.assertEqual(False, bad_scan['attempt']['open']['ok'])
         self.assertEqual('Spotify', bad_scan['attempt']['fallback'])
+
+    def test_transformed_media_head_range_416_and_options_through_helper(self):
+        def req(method, path, body=None, headers=None):
+            connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+            try:
+                hdrs = {'Origin': self.origin, **(headers or {})}
+                if body is not None:
+                    hdrs.update({'X-Hangul-Lyrics-Client': 'ivlyrics', 'Content-Type': 'application/json'})
+                connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=hdrs)
+                response = connection.getresponse()
+                return response.status, dict(response.headers), response.read()
+            finally:
+                connection.close()
+
+        code, headers, _ = req('OPTIONS', '/ext/media/any-id')
+        self.assertEqual(204, code)
+        self.assertIn('HEAD', headers['Access-Control-Allow-Methods'])
+
+        code, _, raw = req('POST', '/ext/audio', {'track': {'id': 'enc-http', 'transformed': True, 'mediaToken': 'tok-flac-1'}})
+        self.assertEqual(200, code)
+        answer = json.loads(raw)
+        media = answer['stream']['media']
+        self.assertNotIn('tok-flac-1', raw.decode('utf-8'))
+        self.assertNotIn('keyHex', raw.decode('utf-8'))
+
+        expected = b'fLaC' + bytes(range(256)) * 2
+        code, headers, body = req('HEAD', media)
+        self.assertEqual((200, b'', str(len(expected)), 'no-store', 'bytes'),
+                         (code, body, headers.get('Content-Length'), headers.get('Cache-Control'), headers.get('Accept-Ranges')))
+
+        code, headers, body = req('GET', media, headers={'Range': 'bytes=0-3'})
+        self.assertEqual((206, b'fLaC', f'bytes 0-3/{len(expected)}'), (code, body, headers.get('Content-Range')))
+
+        code, headers, body = req('GET', media, headers={'Range': 'bytes=999999-'})
+        self.assertEqual((416, b'', f'bytes */{len(expected)}'), (code, body, headers.get('Content-Range')))
+
+        code, _, body = req('HEAD', '/ext/media/unknown-id')
+        self.assertEqual((404, b''), (code, body))
+
+    def test_wav_media_multi_range_and_non_byte_unit_return_200_full_through_helper(self):
+        fake_wav = b'RIFF' + (36 + 64).to_bytes(4, 'little') + b'WAVEfmt ' + b'\x00' * 28 + bytes(range(64))
+        self.host._wmf_aac = True
+        self.host._aac_decoder = lambda raw, content_type='': fake_wav
+
+        def req(method, path, body=None, headers=None):
+            connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+            try:
+                hdrs = {'Origin': self.origin, **(headers or {})}
+                if body is not None:
+                    hdrs.update({'X-Hangul-Lyrics-Client': 'ivlyrics', 'Content-Type': 'application/json'})
+                connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=hdrs)
+                response = connection.getresponse()
+                return response.status, dict(response.headers), response.read()
+            finally:
+                connection.close()
+
+        code, _, raw = req('POST', '/ext/audio', {
+            'track': {'id': 'aac-range-http', 'transformed': True, 'mediaToken': 'tok-aac-1', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+            'capabilities': {'nativeAac': False, 'wav': True, 'mseAac': False},
+        })
+        self.assertEqual(200, code)
+        media = json.loads(raw)['stream']['media']
+
+        for hdr in ('bytes=0-1,2-3', 'items=0-5'):
+            with self.subTest(range=hdr):
+                code, headers, body = req('GET', media, headers={'Range': hdr})
+                self.assertEqual((200, 'audio/wav', str(len(fake_wav)), None, fake_wav),
+                                 (code, headers.get('Content-Type'), headers.get('Content-Length'), headers.get('Content-Range'), body))
+
+        code, headers, body = req('GET', media, headers={'Range': 'bytes=999999-'})
+        self.assertEqual((416, f'bytes */{len(fake_wav)}', b''), (code, headers.get('Content-Range'), body))
 
 
 if __name__ == '__main__':

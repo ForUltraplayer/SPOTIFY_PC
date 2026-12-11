@@ -938,7 +938,8 @@ def serve(port=PORT, lifetime=True):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != 'HEAD':
+                self.wfile.write(data)
 
         def valid_origin(self):
             return self.headers.get("Origin") in (None, ORIGIN) and self.headers.get("Host") in (
@@ -994,7 +995,7 @@ def serve(port=PORT, lifetime=True):
                 # Answered without starting the runner: the page asks the extensions only when this says so.
                 return self.send_json(200, {'available': extensions.command is not None,
                                             'installed': bool(extensions.registry()), 'audio': extensions.needed(),
-                                            'running': extensions.running()})
+                                            'running': extensions.running(), 'wmfAac': extensions.wmf_aac_available()})
             if self.path.startswith('/ext/media/'):
                 return self.extension_media(self.path[len('/ext/media/'):])
             path = extensions.allowed('GET', '/v1/' + self.path[len('/ext/'):])
@@ -1030,10 +1031,11 @@ def serve(port=PORT, lifetime=True):
                 return self.send_json(404, {'error': 'media-unknown'})
             try:
                 upstream = extensions.open_media(media, self.headers.get('Range'),
-                                                 part=None if not part else part if part == 'init' else int(part))
+                                                 part=None if not part else part if part == 'init' else int(part),
+                                                 method=self.command)
             except LookupError:
                 return self.send_json(404, {'error': 'media-unknown'})
-            except OSError:
+            except (OSError, RunnerUnavailable):
                 return self.send_json(502, {'error': 'media-unreachable'})
             with upstream:
                 status = upstream.status if hasattr(upstream, 'status') else upstream.code
@@ -1043,7 +1045,7 @@ def serve(port=PORT, lifetime=True):
                 for name in ('Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges'):
                     if upstream.headers.get(name):
                         self.send_header(name, upstream.headers[name])
-                if not upstream.headers.get('Content-Length'):
+                if not upstream.headers.get('Content-Length') and self.command != 'HEAD':
                     # No length to keep the connection on: the end of the body is the end of the connection.
                     self.close_connection = True
                     self.send_header('Connection', 'close')
@@ -1051,7 +1053,7 @@ def serve(port=PORT, lifetime=True):
                 if self.headers.get('Origin') == ORIGIN:
                     # The page reads the status and type of a small range to tell why an address failed.
                     self.send_header('Access-Control-Allow-Origin', ORIGIN)
-                    self.send_header('Access-Control-Expose-Headers', 'Content-Range')
+                    self.send_header('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges')
                     self.send_header('Vary', 'Origin')
                 self.end_headers()
                 if self.command == 'HEAD':
@@ -1069,12 +1071,22 @@ def serve(port=PORT, lifetime=True):
                 return self.send_json(403, error_body('request_forbidden'))
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", self.headers.get('Origin') or ORIGIN)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", ("Content-Type, X-Hangul-Lyrics-Client, X-Hangul-Overlay-Token, "
                              if control else "Content-Type, X-Hangul-Lyrics-Client, Range, ") + LANGUAGE_HEADER)
             self.send_header("Access-Control-Allow-Private-Network", "true")
             # Let the browser reuse the answer instead of a preflight before every poll.
             self.send_header("Access-Control-Max-Age", "600")
+            self.end_headers()
+
+        def do_HEAD(self):
+            if not self.valid_origin():
+                return self.send_json(403, error_body('request_forbidden'))
+            if self.path.startswith('/ext/media/'):
+                return self.extension_media(self.path[len('/ext/media/'):])
+            self.send_response(405)
+            self.send_header('Content-Length', '0')
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
 
         def do_GET(self):

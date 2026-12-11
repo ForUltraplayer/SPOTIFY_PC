@@ -2,6 +2,7 @@
 # @brief Start the Myspoti extension runner on demand, relay its API to the Spotify page and serve the audio it finds.
 import base64
 import binascii
+from email.message import Message
 import http.client
 import ipaddress
 import json
@@ -18,12 +19,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import wmf_aac
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'ivLyricsHangul' / 'extensions'
-# What the page plays: <audio> takes FLAC, Opus, MP3 and Vorbis files (Spotify's Chromium has no AAC, measured), and
-# its MediaSource takes a DASH manifest's FLAC or Opus in fragmented MP4 (see dash_plan).
-ACCEPT = {'codecs': ['flac', 'opus', 'mp3', 'vorbis'], 'manifest': True}
+# Base codecs <audio> plays directly; "aac" is added dynamically when CEF plays AAC natively or CEF plays WAV and WMF
+# AAC decoding is available. When MSE AAC is unavailable while "aac" is enabled for progressive playback, manifestCodecs
+# omits "aac" so the runner skips fMP4 DASH AAC and falls back to the next source. DASH manifests play FLAC or Opus in
+# fragmented MP4 (see dash_plan); transform enables the runner's PatternedBlowfish decryption relay (/v1/media/{token}).
+BASE_CODECS = ('flac', 'opus', 'mp3', 'vorbis')
+ACCEPT = {'codecs': list(BASE_CODECS), 'manifest': True, 'transform': True}
+MEDIA_TOKEN = re.compile(r'[A-Za-z0-9_-]{1,64}')
+STRIP_STREAM_KEYS = frozenset(('url', 'headers', 'manifest', 'mediaToken', 'keyHex', 'ivHex', 'transform'))
+AAC_CODECS = frozenset(('aac', 'mp4a', 'aac-lc', 'he-aac'))
+AAC_MIMES = frozenset(('audio/aac', 'audio/x-aac', 'audio/aacp', 'audio/x-m4a', 'audio/m4a', 'audio/mp4'))
+WAV_CACHE_KEEP = 2
+WAV_CACHE_MAX_BYTES = 128 * 1024 * 1024
 # The runner's API the page may reach through the helper, by method; {id} is an extension id.
 FORWARD = {
     'GET': ('/v1/health', '/v1/extensions', '/v1/order', '/v1/session', '/v1/attempts/latest', '/v1/store',
@@ -270,13 +281,146 @@ def dash_plan(manifest, check_host=public_host):
     return page, {'init': init_url, 'url': url, 'count': len(starts)}
 
 
+def _is_aac_stream(stream):
+    """Whether a progressive (non-DASH) stream carries AAC audio."""
+    codec = str(stream.get('codec') or '').strip().lower()
+    mime = str(stream.get('mimeType') or '').split(';')[0].strip().lower()
+    return codec in AAC_CODECS or codec.startswith('mp4a.') or (not codec and mime in AAC_MIMES)
+
+
+def _parse_byte_range(range_header, total):
+    """Parse a single HTTP byte Range header against [total] bytes: ('full'|'partial'|'unsatisfiable', start, end)."""
+    text = str(range_header or '').strip()
+    if not text:
+        return 'full', 0, total - 1
+    if not text.lower().startswith('bytes='):
+        return 'full', 0, total - 1
+    spec = text[6:].strip()
+    if not spec or ',' in spec:
+        return 'full', 0, total - 1
+    if total <= 0 or '-' not in spec:
+        return 'unsatisfiable', None, None
+    left, right = spec.split('-', 1)
+    left, right = left.strip(), right.strip()
+    if not left:
+        if not right.isdigit():
+            return 'unsatisfiable', None, None
+        suffix = int(right)
+        if suffix <= 0:
+            return 'unsatisfiable', None, None
+        return 'partial', max(0, total - suffix), total - 1
+    if not left.isdigit():
+        return 'unsatisfiable', None, None
+    start = int(left)
+    if start >= total:
+        return 'unsatisfiable', None, None
+    if not right:
+        return 'partial', start, total - 1
+    if not right.isdigit():
+        return 'unsatisfiable', None, None
+    end = int(right)
+    if end < start:
+        return 'unsatisfiable', None, None
+    return 'partial', start, min(end, total - 1)
+
+
+class _BytesMediaResponse:
+    """In-memory HTTP-like response matching urllib/http.client for bridge.py's extension_media relay."""
+
+    def __init__(self, status, headers, body=b''):
+        self.status = status
+        self.code = status
+        msg = Message()
+        if isinstance(headers, Message):
+            for key, value in headers.items():
+                msg[key] = value
+        elif isinstance(headers, dict):
+            for key, value in headers.items():
+                if value is not None:
+                    msg[key] = str(value)
+        self.headers = msg
+        self._body = memoryview(body)
+        self._offset = 0
+
+    def read(self, size=-1):
+        if self._offset >= len(self._body):
+            return b''
+        if size is None or size < 0:
+            chunk = self._body[self._offset:].tobytes()
+            self._offset = len(self._body)
+            return chunk
+        chunk = self._body[self._offset:self._offset + size].tobytes()
+        self._offset += len(chunk)
+        return chunk
+
+    def close(self):
+        self._body = memoryview(b'')
+        self._offset = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class _RunnerMediaResponse:
+    """Owns both the http.client response and its loopback connection to the runner's /v1/media/{token} endpoint."""
+
+    def __init__(self, connection, response):
+        self._connection = connection
+        self._response = response
+        self.status = response.status
+        self.code = response.status
+        self.headers = response.headers
+
+    def read(self, size=-1):
+        return self._response.read(size)
+
+    def close(self):
+        try:
+            self._response.close()
+        finally:
+            self._connection.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def _serve_wav_bytes(wav, range_header=None, method='GET'):
+    """Build a 200, 206 or 416 audio/wav response for GET or HEAD from a decoded 16-bit PCM WAV buffer."""
+    total = len(wav)
+    kind, start, end = _parse_byte_range(range_header, total)
+    headers = {'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store'}
+    if kind == 'unsatisfiable':
+        headers['Content-Range'] = f'bytes */{total}'
+        headers['Content-Length'] = '0'
+        return _BytesMediaResponse(416, headers, b'')
+    if kind == 'partial':
+        length = end - start + 1
+        headers['Content-Range'] = f'bytes {start}-{end}/{total}'
+        headers['Content-Length'] = str(length)
+        body = b'' if method == 'HEAD' else wav[start:end + 1]
+        return _BytesMediaResponse(206, headers, body)
+    headers['Content-Length'] = str(total)
+    body = b'' if method == 'HEAD' else wav
+    return _BytesMediaResponse(200, headers, body)
+
+
 class ExtensionHost:
     def __init__(self, app_version='', data=DATA, command=None, cwd=None, clock=time.monotonic, start_timeout=20,
-                 check_host=public_host, auth=auth_window):
+                 check_host=public_host, auth=auth_window, wmf_probe=None, aac_decoder=None):
         self.data = Path(data)
         self.auth = auth() if callable(auth) else auth
         self.command, self.cwd = (command, cwd) if command is not None else default_command(app_version)
         self.check_host = check_host
+        self._wmf_probe = wmf_aac.probe_wmf_aac if wmf_probe is None else wmf_probe
+        self._aac_decoder = wmf_aac.decode_aac_to_wav if aac_decoder is None else aac_decoder
+        self._wmf_aac = None
+        self._client_caps = {'nativeAac': False, 'wav': False, 'mseAac': False}
         self.started = 0.0
         self.clock = clock
         self.start_timeout = start_timeout
@@ -287,7 +431,52 @@ class ExtensionHost:
         self.failures = 0
         self.next_try = 0.0
         self.media = {}
+        self._wav_cache = {}
+        self._wav_cache_bytes = 0
         self.media_lock = threading.Lock()
+
+    def wmf_aac_available(self):
+        """Cached probe of Windows Media Foundation AAC decoding availability (False on Windows N/KN without MFP)."""
+        with self.media_lock:
+            cached = self._wmf_aac
+        if cached is not None:
+            return cached
+        try:
+            probed = bool(self._wmf_probe())
+        except Exception:
+            probed = False
+        with self.media_lock:
+            if self._wmf_aac is None:
+                self._wmf_aac = probed
+            return self._wmf_aac
+
+    def update_capabilities(self, caps):
+        """Record the renderer's dynamically probed codec capabilities."""
+        normalized = {
+            'nativeAac': bool(caps.get('nativeAac')),
+            'wav': bool(caps.get('wav')),
+            'mseAac': bool(caps.get('mseAac')),
+        }
+        with self.media_lock:
+            self._client_caps = normalized
+        return dict(normalized)
+
+    def capabilities(self):
+        with self.media_lock:
+            return dict(self._client_caps)
+
+    def accept_for(self, caps=None):
+        """Build the runner Accept policy from renderer capabilities and local WMF AAC availability."""
+        effective = caps if isinstance(caps, dict) else self.capabilities()
+        native_aac = bool(effective.get('nativeAac'))
+        wav_ok = bool(effective.get('wav'))
+        mse_aac = bool(effective.get('mseAac'))
+        aac_ok = native_aac or (wav_ok and self.wmf_aac_available())
+        codecs = list(BASE_CODECS) + (['aac'] if aac_ok else [])
+        accept = {'codecs': codecs, 'manifest': True, 'transform': True}
+        if accept['manifest'] and 'aac' in codecs and not mse_aac:
+            accept['manifestCodecs'] = [c for c in codecs if c != 'aac']
+        return accept
 
     def registry(self):
         try:
@@ -381,6 +570,9 @@ class ExtensionHost:
             self.process.stdout.close()
         self.process = None
         self.port = None
+        with self.media_lock:
+            self._wav_cache.clear()
+            self._wav_cache_bytes = 0
 
     def call(self, method, path, body=None, timeout=None):
         """(status, JSON) of the runner's [path]; RunnerUnavailable when it cannot be started or does not answer."""
@@ -427,29 +619,61 @@ class ExtensionHost:
             return base
         return None
 
-    def _wrap_audio(self, payload, track_id=None, attempt_id=None, attempt=None):
-        """Replace upstream media url/headers/manifest with a helper media token so upstream secrets never reach the page."""
+    def _wrap_audio(self, payload, track_id=None, attempt_id=None, attempt=None, caps=None):
+        """Replace upstream media url/headers/manifest/mediaToken with a helper media token so upstream secrets never reach the page."""
         stream = payload.get('stream') if isinstance(payload, dict) and payload.get('found') else None
         if not isinstance(stream, dict):
             return payload
-        kept = {k: v for k, v in stream.items() if k not in ('url', 'headers', 'manifest')}
+        kept = {k: v for k, v in stream.items() if k not in STRIP_STREAM_KEYS}
+        base_attempt = attempt if isinstance(attempt, dict) else payload.get('attempt')
+        effective_caps = caps if isinstance(caps, dict) else self.capabilities()
+        native_aac = bool(effective_caps.get('nativeAac'))
+
+        def refuse(reason, prefix='Audio stream not played: '):
+            updated_attempt = self._note_refused(track_id, reason, attempt_id=attempt_id, attempt=base_attempt, prefix=prefix)
+            return {**payload, 'found': False, 'reason': 'not-playable', 'stream': None, 'attempt': updated_attempt}
+
+        if stream.get('transformed') is True:
+            if isinstance(stream.get('manifest'), str) and stream['manifest']:
+                return refuse('manifest with transform is not supported', prefix='Transformed stream not played: ')
+            runner_token = stream.get('mediaToken')
+            if not isinstance(runner_token, str) or not MEDIA_TOKEN.fullmatch(runner_token):
+                return refuse('missing or invalid mediaToken', prefix='Transformed stream not played: ')
+            transcode_aac = False
+            if _is_aac_stream(stream) and not native_aac:
+                if not (bool(effective_caps.get('wav')) and self.wmf_aac_available()):
+                    return refuse('AAC decoding is unavailable on this PC')
+                transcode_aac = True
+            media_id = self.register({**stream, 'runner_token': runner_token, 'transcode_aac': transcode_aac})
+            return {**payload, 'stream': {**kept, 'media': '/ext/media/' + media_id}}
+
         if isinstance(stream.get('manifest'), str):
             # A DASH answer: the page gets the segment plan and one helper address; the segments' addresses stay here.
             try:
                 dash, entry = dash_plan(stream['manifest'], self.check_host)
             except DashRefused as refusal:
-                base_attempt = attempt if isinstance(attempt, dict) else payload.get('attempt')
-                updated_attempt = self._note_refused(track_id, str(refusal), attempt_id=attempt_id, attempt=base_attempt)
-                return {**payload, 'found': False, 'reason': 'not-playable', 'stream': None, 'attempt': updated_attempt}
+                return refuse(str(refusal), prefix='DASH manifest not played: ')
             return {**payload, 'stream': {**kept, 'dash': dash, 'media': '/ext/media/' + self.register({**stream, 'dash': entry})}}
-        if isinstance(stream.get('url'), str):
-            return {**payload, 'stream': {**kept, 'media': '/ext/media/' + self.register(stream)}}
+
+        if isinstance(stream.get('url'), str) and stream['url']:
+            transcode_aac = False
+            if _is_aac_stream(stream) and not native_aac:
+                if not (bool(effective_caps.get('wav')) and self.wmf_aac_available()):
+                    return refuse('AAC decoding is unavailable on this PC')
+                transcode_aac = True
+            return {**payload, 'stream': {**kept, 'media': '/ext/media/' + self.register({**stream, 'transcode_aac': transcode_aac})}}
+
         return {**payload, 'stream': kept}
 
     def relay(self, method, path, body=None):
         """Forward a page request; audio answers (including async scan snapshots) get a helper media address instead of the source's."""
+        caps = None
         if method == 'POST' and path in ('/v1/audio', '/v1/audio/pick', '/v1/audio/again', '/v1/audio/scan') and isinstance(body, dict):
-            body = {**body, 'accept': ACCEPT}
+            raw_caps = body.get('capabilities')
+            if isinstance(raw_caps, dict):
+                caps = self.update_capabilities(raw_caps)
+            body = {k: v for k, v in body.items() if k != 'capabilities'}
+            body['accept'] = self.accept_for(caps)
         status, value = self.call(method, path, body)
         if not isinstance(value, dict):
             return status, value
@@ -460,7 +684,7 @@ class ExtensionHost:
                 scan_track = value.get('trackId') if isinstance(value.get('trackId'), str) else track_id
                 attempt = value.get('attempt') if isinstance(value.get('attempt'), dict) else audio.get('attempt')
                 attempt_id = attempt.get('id') if isinstance(attempt, dict) and isinstance(attempt.get('id'), int) else None
-                wrapped = self._wrap_audio(audio, track_id=scan_track, attempt_id=attempt_id, attempt=attempt)
+                wrapped = self._wrap_audio(audio, track_id=scan_track, attempt_id=attempt_id, attempt=attempt, caps=caps)
                 if not wrapped.get('found'):
                     updated_attempt = wrapped.get('attempt') if isinstance(wrapped.get('attempt'), dict) else attempt
                     items = value.get('items')
@@ -482,11 +706,11 @@ class ExtensionHost:
             return status, value
         attempt = value.get('attempt')
         attempt_id = attempt.get('id') if isinstance(attempt, dict) and isinstance(attempt.get('id'), int) else None
-        return status, self._wrap_audio(value, track_id=track_id, attempt_id=attempt_id, attempt=attempt)
+        return status, self._wrap_audio(value, track_id=track_id, attempt_id=attempt_id, attempt=attempt, caps=caps)
 
-    def _note_refused(self, track_id, reason, attempt_id=None, attempt=None):
-        """Why the source's manifest was not played, on its attempt ("Why this source?"); Spotify plays the song."""
-        open_note = {'ok': False, 'ms': 0, 'error': 'DASH manifest not played: ' + reason}
+    def _note_refused(self, track_id, reason, attempt_id=None, attempt=None, prefix='DASH manifest not played: '):
+        """Why a stream or manifest was not played, on its attempt ("Why this source?"); Spotify plays the song."""
+        open_note = {'ok': False, 'ms': 0, 'error': prefix + reason}
         local_attempt = ({**attempt, 'open': open_note, 'fallback': 'Spotify'}
                          if isinstance(attempt, dict)
                          else {'open': open_note, 'fallback': 'Spotify'})
@@ -504,27 +728,65 @@ class ExtensionHost:
             pass
         return local_attempt
 
+    def _evict_wav_locked(self, media):
+        old = self._wav_cache.pop(media, None)
+        if old is not None:
+            self._wav_cache_bytes -= len(old)
+
+    def _put_wav_cache(self, media, wav):
+        if len(wav) > WAV_CACHE_MAX_BYTES:
+            return
+        with self.media_lock:
+            if media not in self.media:
+                return
+            self._evict_wav_locked(media)
+            self._wav_cache[media] = wav
+            self._wav_cache_bytes += len(wav)
+            while len(self._wav_cache) > WAV_CACHE_KEEP or self._wav_cache_bytes > WAV_CACHE_MAX_BYTES:
+                oldest = next(iter(self._wav_cache))
+                if oldest == media:
+                    break
+                self._evict_wav_locked(oldest)
+
     def register(self, stream):
-        """A helper address for a stream: its url, or a DASH plan's addresses (`dash`), with the extension's headers."""
+        """A helper address for a stream: its url, runner mediaToken, or a DASH plan's addresses (`dash`), with headers."""
         media = secrets.token_urlsafe(18)
         with self.media_lock:
-            self.media[media] = {'url': stream.get('url') or '', 'dash': stream.get('dash'), 'headers': dict(stream.get('headers') or {})}
+            self.media[media] = {
+                'url': stream.get('url') or '',
+                'dash': stream.get('dash'),
+                'headers': dict(stream.get('headers') or {}),
+                'runner_token': stream.get('runner_token') or '',
+                'transformed': bool(stream.get('transformed')),
+                'mime_type': str(stream.get('mimeType') or ''),
+                'codec': str(stream.get('codec') or '').strip().lower(),
+                'transcode_aac': bool(stream.get('transcode_aac')),
+                'decode_lock': threading.Lock(),
+            }
             while len(self.media) > MEDIA_KEEP:
-                self.media.pop(next(iter(self.media)))
+                evicted = next(iter(self.media))
+                self.media.pop(evicted)
+                self._evict_wav_locked(evicted)
         return media
 
-    def open_media(self, media, range_header=None, timeout=20, part=None):
-        """The source's response for a registered address (Range passed on), or for a DASH address's part: 'init' or a
-        segment's index; LookupError when unknown."""
-        with self.media_lock:
-            entry = self.media.get(media)
-        dash = entry and entry.get('dash')
-        if dash and part == 'init':
-            url = dash['init']
-        elif dash and isinstance(part, int) and 0 <= part < dash['count']:
-            url = dash['url'](part)
-        else:
-            url = entry['url'] if entry and not dash and part is None else ''
+    def _open_runner_media(self, runner_token, range_header=None, timeout=20, method='GET'):
+        if not MEDIA_TOKEN.fullmatch(runner_token):
+            raise LookupError('media-unknown')
+        port = self.ensure()
+        headers = {'X-Hangul-Token': self.token}
+        if range_header:
+            headers['Range'] = range_header
+        # http.client on 127.0.0.1 without Connection: close (matches call() and avoids AdGuard loopback stalls).
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+        try:
+            connection.request(method, '/v1/media/' + runner_token, headers=headers)
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException) as error:
+            connection.close()
+            raise OSError('runner-media-unreachable') from error
+        return _RunnerMediaResponse(connection, response)
+
+    def _open_url_media(self, url, entry_headers, range_header=None, timeout=20, method='GET'):
         if not url.startswith(('https://', 'http://')):
             raise LookupError('media-unknown')
         # The first request gets the same host rule as a redirect: never an address on this computer or network.
@@ -532,12 +794,80 @@ class ExtensionHost:
         if not host or not self.check_host(host):
             raise LookupError('media-refused')
         # Accept-Encoding is left out: the relay passes the body on as it comes and does not pass Content-Encoding.
-        headers = {k: v for k, v in entry['headers'].items() if k.lower() not in ('host', 'range', 'connection', 'accept-encoding')}
+        headers = {k: v for k, v in entry_headers.items() if k.lower() not in ('host', 'range', 'connection', 'accept-encoding')}
         opener = urllib.request.build_opener(MediaRedirects(headers, self.check_host))
         if range_header:
             headers['Range'] = range_header
-        request = urllib.request.Request(url, headers=headers)
+        request = urllib.request.Request(url, headers=headers, method=method)
         try:
             return opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             return error
+
+    def _get_or_decode_wav(self, media, entry, timeout=20):
+        with self.media_lock:
+            cached = self._wav_cache.get(media)
+            if cached is not None:
+                # Touch LRU order so active playback stays resident while seeking.
+                self._wav_cache[media] = self._wav_cache.pop(media)
+                return 'wav', cached
+        with entry['decode_lock']:
+            with self.media_lock:
+                cached = self._wav_cache.get(media)
+                if cached is not None:
+                    self._wav_cache[media] = self._wav_cache.pop(media)
+                    return 'wav', cached
+            if entry['runner_token']:
+                upstream = self._open_runner_media(entry['runner_token'], range_header=None, timeout=timeout, method='GET')
+            else:
+                upstream = self._open_url_media(entry['url'], entry['headers'], range_header=None, timeout=timeout, method='GET')
+            with upstream:
+                status = upstream.status if hasattr(upstream, 'status') else upstream.code
+                if status != 200:
+                    pass_headers = {}
+                    for name in ('Content-Type', 'Content-Range', 'Accept-Ranges'):
+                        if upstream.headers.get(name):
+                            pass_headers[name] = upstream.headers[name]
+                    pass_headers['Content-Length'] = '0'
+                    return 'upstream_error', _BytesMediaResponse(status, pass_headers, b'')
+                buf = bytearray()
+                limit = wmf_aac.MAX_INPUT_BYTES
+                while chunk := upstream.read(CHUNK):
+                    if len(buf) + len(chunk) > limit:
+                        raise OSError('aac-input-too-large')
+                    buf.extend(chunk)
+                upstream_ct = upstream.headers.get('Content-Type') or entry['mime_type']
+            try:
+                wav = self._aac_decoder(bytes(buf), content_type=upstream_ct)
+            except wmf_aac.WmfAacError as error:
+                raise OSError('aac-decode-failed') from error
+            self._put_wav_cache(media, wav)
+            return 'wav', wav
+
+    def open_media(self, media, range_header=None, timeout=20, part=None, method='GET'):
+        """The source's response for a registered address (Range/HEAD passed on), a runner-decrypted /v1/media/{token},
+        a WMF-decoded WAV stream, or a DASH address's part ('init' or segment index); LookupError when unknown."""
+        verb = 'HEAD' if str(method or '').upper() == 'HEAD' else 'GET'
+        with self.media_lock:
+            entry = self.media.get(media)
+        if not entry:
+            raise LookupError('media-unknown')
+        if entry.get('transcode_aac'):
+            if part is not None:
+                raise LookupError('media-unknown')
+            kind, payload = self._get_or_decode_wav(media, entry, timeout=timeout)
+            if kind == 'upstream_error':
+                return payload
+            return _serve_wav_bytes(payload, range_header=range_header, method=verb)
+        if entry.get('runner_token'):
+            if part is not None:
+                raise LookupError('media-unknown')
+            return self._open_runner_media(entry['runner_token'], range_header=range_header, timeout=timeout, method=verb)
+        dash = entry.get('dash')
+        if dash and part == 'init':
+            url = dash['init']
+        elif dash and isinstance(part, int) and 0 <= part < dash['count']:
+            url = dash['url'](part)
+        else:
+            url = entry['url'] if not dash and part is None else ''
+        return self._open_url_media(url, entry['headers'], range_header=range_header, timeout=timeout, method=verb)

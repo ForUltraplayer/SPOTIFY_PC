@@ -20,15 +20,73 @@ FAKE_RUNNER = textwrap.dedent('''
     args = sys.argv[1:]
     token = args[args.index('--token') + 1]
     seen = []
+    media_blobs = {
+        'tok-flac-1': (b'fLaC' + bytes(range(256)) * 2, 'audio/flac'),
+        'tok-aac-1': (b'FAKE-M4A-DECRYPTED-PAYLOAD', 'audio/mp4'),
+    }
+    media_errors = {'tok-401': 401, 'tok-403': 403, 'tok-404': 404, 'tok-410': 410, 'tok-502': 502}
+    media_calls = []
     class H(http.server.BaseHTTPRequestHandler):
         # Keeps the connection like the runner's HttpServer: the helper ends it, never `Connection: close`.
         protocol_version = 'HTTP/1.1'
         def log_message(self, *a): pass
         def answer(self, code, value):
             data = json.dumps(value).encode()
-            self.send_response(code); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            self.send_response(code); self.send_header('Content-Length', str(data and len(data) or 0)); self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+        def serve_media(self, head=False):
+            if self.headers.get('X-Hangul-Token') != token:
+                return self.answer(401, {'error': 'token'})
+            media_calls.append({'method': self.command, 'path': self.path, 'range': self.headers.get('Range'), 'connection': self.headers.get('Connection')})
+            key = self.path[len('/v1/media/'):]
+            if key in media_errors:
+                code = media_errors[key]
+                self.send_response(code); self.send_header('Content-Length', '0'); self.send_header('Cache-Control', 'no-store'); self.end_headers(); return
+            entry = media_blobs.get(key)
+            if not entry:
+                self.send_response(404); self.send_header('Content-Length', '0'); self.send_header('Cache-Control', 'no-store'); self.end_headers(); return
+            blob, ctype = entry
+            total = len(blob)
+            rng = self.headers.get('Range')
+            if rng:
+                spec = rng.split('=', 1)[1].strip()
+                left, right = spec.split('-', 1)
+                if not left:
+                    suffix = int(right)
+                    start, end = max(0, total - suffix), total - 1
+                else:
+                    start = int(left)
+                    end = min(int(right), total - 1) if right else total - 1
+                if start >= total or end < start:
+                    self.send_response(416); self.send_header('Content-Range', f'bytes */{total}'); self.send_header('Content-Length', '0'); self.send_header('Cache-Control', 'no-store'); self.end_headers(); return
+                part = blob[start:end + 1]
+                self.send_response(206)
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+                self.send_header('Content-Length', str(len(part)))
+                self.send_header('Accept-Ranges', 'bytes')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                if not head:
+                    self.wfile.write(part)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(total))
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            if not head:
+                self.wfile.write(blob)
+        def do_HEAD(self):
+            if self.path.startswith('/v1/media/'):
+                return self.serve_media(head=True)
+            self.answer(405, {'error': 'method'})
         def do_GET(self):
             if self.headers.get('X-Hangul-Token') != token: return self.answer(401, {'error': 'token'})
+            if self.path.startswith('/v1/media/'):
+                return self.serve_media(head=False)
             if self.path == '/v1/hang':
                 time.sleep(5)
             if self.path == '/v1/audio/scan/scan-plain':
@@ -39,8 +97,8 @@ FAKE_RUNNER = textwrap.dedent('''
                                          'reason': None, 'error': None})
             if self.path == '/v1/audio/scan/scan-legacy':
                 return self.answer(404, {'error': 'unknown-scan'})
-            self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'seen': seen, 'args': args, 'data': os.environ.get('HANGUL_EXT_DATA'),
-                              'auth': os.environ.get('HANGUL_EXT_AUTH')})
+            self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'seen': seen, 'mediaCalls': media_calls,
+                              'args': args, 'data': os.environ.get('HANGUL_EXT_DATA'), 'auth': os.environ.get('HANGUL_EXT_AUTH')})
         def do_POST(self):
             if self.headers.get('X-Hangul-Token') != token: return self.answer(401, {'error': 'token'})
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or b'{}')
@@ -51,12 +109,26 @@ FAKE_RUNNER = textwrap.dedent('''
                 return self.answer(200, {'path': self.path, 'connection': self.headers.get('Connection'), 'body': body,
                                          'attempt': {'id': body.get('attemptId') or 99, 'trackId': body.get('trackId'), 'chosen': 'x',
                                                      'open': body.get('open'), 'fallback': body.get('fallback'), 'notedByRunner': True}})
+            if self.path in ('/v1/audio', '/v1/audio/pick', '/v1/audio/again') and body.get('track', {}).get('transformed'):
+                t = body['track']
+                stream = {'transformed': True, 'mediaToken': t.get('mediaToken', 'tok-flac-1'),
+                          'codec': t.get('codec', 'flac'), 'mimeType': t.get('mimeType', 'audio/flac'),
+                          'bitDepth': 16, 'sampleRate': 44100, 'quality': 'FLAC · 16-bit · 44.1 kHz', 'expiresAt': 999,
+                          'url': 'https://secret.cdn/raw.bin', 'headers': {'Authorization': 'Bearer leak'},
+                          'keyHex': '00112233445566778899aabbccddeeff', 'ivHex': '0001020304050607',
+                          'transform': {'kind': 'blowfish-cbc-pattern'}}
+                if t.get('manifest'):
+                    stream['manifest'] = t['manifest']
+                return self.answer(200, {'found': True, 'extension': 'x', 'name': 'X', 'attempt': {'id': 21, 'chosen': 'x'}, 'stream': stream})
             if self.path == '/v1/audio' and body['track'].get('manifest'):
                 return self.answer(200, {'found': True, 'extension': 'x', 'attempt': {'id': 11, 'chosen': 'x', 'open': None, 'fallback': None},
                                          'stream': {'url': '', 'manifest': body['track']['manifest'],
                                          'headers': {'X-Key': 'secret'}, 'codec': 'flac', 'quality': 'FLAC', 'expiresAt': 123}})
             if self.path == '/v1/audio':
-                return self.answer(200, {'found': True, 'extension': 'x', 'stream': {'url': body['track']['url'], 'headers': {'X-Key': 'secret'}, 'codec': 'flac'}})
+                t = body['track']
+                return self.answer(200, {'found': True, 'extension': 'x',
+                                         'stream': {'url': t['url'], 'headers': {'X-Key': 'secret'},
+                                                    'codec': t.get('codec', 'flac'), 'mimeType': t.get('mimeType', 'audio/flac')}})
             if self.path == '/v1/audio/scan' and body['track'].get('legacy'):
                 return self.answer(404, {'error': 'not-found'})
             if self.path == '/v1/audio/scan' and body['track'].get('manifest'):
@@ -482,6 +554,427 @@ class ExtensionHostTest(unittest.TestCase):
         with self.assertRaises(RunnerUnavailable) as raised:
             host.ensure()
         self.assertEqual('runner-missing', str(raised.exception))
+
+    def test_accept_enables_transform_and_dynamically_gates_aac_by_capabilities_and_wmf(self):
+        # Default/headless (no capabilities): transform=True, no aac, no manifestCodecs.
+        self.host.relay('POST', '/v1/audio', {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'}})
+        seen0 = self.host.call('GET', '/v1/health')[1]['seen'][-1]
+        self.assertEqual(True, seen0['accept']['transform'])
+        self.assertEqual(True, seen0['accept']['manifest'])
+        self.assertNotIn('aac', seen0['accept']['codecs'])
+        self.assertNotIn('manifestCodecs', seen0['accept'])
+        self.assertNotIn('capabilities', seen0)
+
+        # Windows with WMF AAC MFT + CEF WAV support and mseAac=False (Spotify 1.3.9.2055):
+        # codecs includes aac for progressive playback, while manifestCodecs omits aac so the runner skips DASH AAC.
+        wmf_host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command, wmf_probe=lambda: True)
+        try:
+            for route in ('/v1/audio', '/v1/audio/pick', '/v1/audio/again', '/v1/audio/scan'):
+                wmf_host.relay('POST', route, {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'},
+                                               'capabilities': {'nativeAac': False, 'wav': True, 'mseAac': False}})
+                sent = wmf_host.call('GET', '/v1/health')[1]['seen'][-1]
+                self.assertEqual(True, sent['accept']['transform'], route)
+                self.assertIn('aac', sent['accept']['codecs'], route)
+                self.assertEqual(list(extension_host.BASE_CODECS), sent['accept'].get('manifestCodecs'), route)
+                self.assertNotIn('aac', sent['accept']['manifestCodecs'], route)
+                self.assertNotIn('capabilities', sent, route)
+            # When MSE AAC is supported, manifestCodecs is omitted (or allows aac) so DASH AAC is permitted.
+            wmf_host.relay('POST', '/v1/audio', {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'},
+                                                 'capabilities': {'nativeAac': False, 'wav': True, 'mseAac': True}})
+            sent_mse = wmf_host.call('GET', '/v1/health')[1]['seen'][-1]
+            self.assertIn('aac', sent_mse['accept']['codecs'])
+            self.assertNotIn('manifestCodecs', sent_mse['accept'])
+        finally:
+            wmf_host.stop()
+
+        # Windows N/KN (no AAC MFT): even with CEF WAV support, aac is excluded without error.
+        n_host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command, wmf_probe=lambda: False)
+        try:
+            n_host.relay('POST', '/v1/audio', {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'},
+                                               'capabilities': {'nativeAac': False, 'wav': True, 'mseAac': False}})
+            sent_n = n_host.call('GET', '/v1/health')[1]['seen'][-1]
+            self.assertNotIn('aac', sent_n['accept']['codecs'])
+            self.assertNotIn('manifestCodecs', sent_n['accept'])
+            # Native CEF AAC with MSE AAC includes aac and omits manifestCodecs.
+            n_host.relay('POST', '/v1/audio', {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'},
+                                               'capabilities': {'nativeAac': True, 'wav': False, 'mseAac': True}})
+            sent_native = n_host.call('GET', '/v1/health')[1]['seen'][-1]
+            self.assertIn('aac', sent_native['accept']['codecs'])
+            self.assertNotIn('manifestCodecs', sent_native['accept'])
+            # Native CEF AAC without MSE AAC still omits aac from manifestCodecs.
+            n_host.relay('POST', '/v1/audio', {'track': {'id': 'a', 'url': 'https://cdn.example/a.flac'},
+                                               'capabilities': {'nativeAac': True, 'wav': False, 'mseAac': False}})
+            sent_no_mse = n_host.call('GET', '/v1/health')[1]['seen'][-1]
+            self.assertIn('aac', sent_no_mse['accept']['codecs'])
+            self.assertEqual(list(extension_host.BASE_CODECS), sent_no_mse['accept'].get('manifestCodecs'))
+        finally:
+            n_host.stop()
+
+    def test_transformed_stream_relays_via_runner_media_token_and_hides_secrets(self):
+        status, value = self.host.relay('POST', '/v1/audio', {'track': {'id': 'enc-1', 'transformed': True, 'mediaToken': 'tok-flac-1'}})
+        self.assertEqual(200, status)
+        stream = value['stream']
+        self.assertTrue(stream['transformed'])
+        self.assertTrue(stream['media'].startswith('/ext/media/'))
+        for secret_key in ('url', 'headers', 'manifest', 'mediaToken', 'keyHex', 'ivHex', 'transform'):
+            self.assertNotIn(secret_key, stream)
+        dumped = json.dumps(value)
+        for leak in ('tok-flac-1', 'secret.cdn', 'Bearer leak', '00112233445566778899aabbccddeeff', '0001020304050607', 'blowfish-cbc-pattern'):
+            self.assertNotIn(leak, dumped)
+
+        media_id = stream['media'][len('/ext/media/'):]
+        expected = b'fLaC' + bytes(range(256)) * 2
+        with self.host.open_media(media_id) as resp:
+            self.assertEqual((200, 'audio/flac', 'no-store', 'bytes'),
+                             (resp.status, resp.headers.get('Content-Type'), resp.headers.get('Cache-Control'), resp.headers.get('Accept-Ranges')))
+            self.assertEqual(expected, resp.read())
+        with self.host.open_media(media_id, 'bytes=0-0') as resp:
+            self.assertEqual((206, f'bytes 0-0/{len(expected)}'), (resp.status, resp.headers.get('Content-Range')))
+            self.assertEqual(expected[:1], resp.read())
+        with self.host.open_media(media_id, 'bytes=10-29') as resp:
+            self.assertEqual(206, resp.status)
+            self.assertEqual(expected[10:30], resp.read())
+        with self.host.open_media(media_id, 'bytes=-16') as resp:
+            self.assertEqual(206, resp.status)
+            self.assertEqual(expected[-16:], resp.read())
+        with self.host.open_media(media_id, f'bytes={len(expected) + 10}-') as resp:
+            self.assertEqual((416, f'bytes */{len(expected)}'), (resp.status, resp.headers.get('Content-Range')))
+        with self.host.open_media(media_id, method='HEAD') as resp:
+            self.assertEqual((200, str(len(expected))), (resp.status, resp.headers.get('Content-Length')))
+            self.assertEqual(b'', resp.read())
+
+        calls = self.host.call('GET', '/v1/health')[1]['mediaCalls']
+        self.assertTrue(calls and all(c['connection'] is None for c in calls), 'runner media calls never send Connection: close')
+
+        # Upstream error status propagation (401/403/404/410/502).
+        for code in (401, 403, 404, 410, 502):
+            err_res = self.host.relay('POST', '/v1/audio', {'track': {'id': f'e-{code}', 'transformed': True, 'mediaToken': f'tok-{code}'}})[1]
+            err_id = err_res['stream']['media'][len('/ext/media/'):]
+            with self.subTest(code), self.host.open_media(err_id) as resp:
+                self.assertEqual(code, resp.status)
+
+        # Invalid mediaToken and manifest+transform are refused.
+        bad_tok = self.host.relay('POST', '/v1/audio', {'track': {'id': 'bad-t', 'transformed': True, 'mediaToken': '../escape'}})[1]
+        self.assertEqual((False, 'not-playable', None), (bad_tok['found'], bad_tok['reason'], bad_tok['stream']))
+        bad_combo = self.host.relay('POST', '/v1/audio', {'track': {'id': 'bad-m', 'transformed': True, 'mediaToken': 'tok-flac-1', 'manifest': mpd(flac(TIDAL))}})[1]
+        self.assertEqual((False, 'not-playable', None), (bad_combo['found'], bad_combo['reason'], bad_combo['stream']))
+
+    def test_progressive_aac_transcodes_to_wav_with_range_head_416_and_error_passthrough(self):
+        fake_wav = b'RIFF' + (36 + 200).to_bytes(4, 'little') + b'WAVEfmt ' + b'\x00' * 28 + bytes(range(200))
+        decode_calls = []
+
+        def fake_decode(raw, content_type=''):
+            decode_calls.append((raw, content_type))
+            return fake_wav
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Source)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command,
+                             check_host=lambda h: h == '127.0.0.1', wmf_probe=lambda: True, aac_decoder=fake_decode)
+        try:
+            caps = {'nativeAac': False, 'wav': True, 'mseAac': False}
+            # 1) Plain URL progressive AAC -> transcoded once, cached across 200/206/416/HEAD.
+            res = host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-url', 'url': f'http://127.0.0.1:{server.server_port}/a.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+                'capabilities': caps,
+            })[1]
+            mid = res['stream']['media'][len('/ext/media/'):]
+            with host.open_media(mid) as r:
+                self.assertEqual((200, 'audio/wav', 'bytes', 'no-store', str(len(fake_wav))),
+                                 (r.status, r.headers.get('Content-Type'), r.headers.get('Accept-Ranges'), r.headers.get('Cache-Control'), r.headers.get('Content-Length')))
+                self.assertEqual(fake_wav, r.read())
+            for hdr, exp_range, exp_slice in (
+                ('bytes=0-0', f'bytes 0-0/{len(fake_wav)}', fake_wav[:1]),
+                ('bytes=44-103', f'bytes 44-103/{len(fake_wav)}', fake_wav[44:104]),
+                ('bytes=200-', f'bytes 200-{len(fake_wav) - 1}/{len(fake_wav)}', fake_wav[200:]),
+                ('bytes=-32', f'bytes {len(fake_wav) - 32}-{len(fake_wav) - 1}/{len(fake_wav)}', fake_wav[-32:]),
+            ):
+                with self.subTest(hdr), host.open_media(mid, hdr) as r:
+                    self.assertEqual((206, 'audio/wav', exp_range, str(len(exp_slice))),
+                                     (r.status, r.headers.get('Content-Type'), r.headers.get('Content-Range'), r.headers.get('Content-Length')))
+                    self.assertEqual(exp_slice, r.read())
+            with host.open_media(mid, 'bytes=999999-') as r:
+                self.assertEqual((416, f'bytes */{len(fake_wav)}', '0'), (r.status, r.headers.get('Content-Range'), r.headers.get('Content-Length')))
+            # Multi-range and non-byte Range units are ignored per RFC 9110 -> 200 full WAV response.
+            for ignored_range in ('bytes=0-1,2-3', 'items=0-5', 'bytes='):
+                with self.subTest(ignored_range=ignored_range), host.open_media(mid, ignored_range) as r:
+                    self.assertEqual((200, 'audio/wav', str(len(fake_wav)), None),
+                                     (r.status, r.headers.get('Content-Type'), r.headers.get('Content-Length'), r.headers.get('Content-Range')))
+                    self.assertEqual(fake_wav, r.read())
+            with host.open_media(mid, method='HEAD') as r:
+                self.assertEqual((200, 'audio/wav', str(len(fake_wav))), (r.status, r.headers.get('Content-Type'), r.headers.get('Content-Length')))
+                self.assertEqual(b'', r.read())
+            self.assertEqual(1, len(decode_calls), 'WAV cache serves repeated Range/HEAD without re-decoding')
+
+            # 2) Transformed (Blowfish) + AAC stream combines runner relay + WMF WAV decode.
+            tr_res = host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-enc', 'transformed': True, 'mediaToken': 'tok-aac-1', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+                'capabilities': caps,
+            })[1]
+            tr_id = tr_res['stream']['media'][len('/ext/media/'):]
+            with host.open_media(tr_id, 'bytes=0-11') as r:
+                self.assertEqual((206, 'audio/wav'), (r.status, r.headers.get('Content-Type')))
+                self.assertEqual(fake_wav[:12], r.read())
+            self.assertEqual((b'FAKE-M4A-DECRYPTED-PAYLOAD', 'audio/mp4'), decode_calls[-1])
+
+            # 3) Upstream 403/410 on transformed AAC propagates exact status without calling decoder.
+            before = len(decode_calls)
+            err_tr = host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-410', 'transformed': True, 'mediaToken': 'tok-410', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+                'capabilities': caps,
+            })[1]
+            with host.open_media(err_tr['stream']['media'][len('/ext/media/'):]) as r:
+                self.assertEqual(410, r.status)
+            self.assertEqual(before, len(decode_calls))
+
+            # 4) Native CEF AAC skips WMF decoding and streams raw upstream bytes directly.
+            nat_res = host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-nat', 'transformed': True, 'mediaToken': 'tok-aac-1', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+                'capabilities': {'nativeAac': True, 'wav': True, 'mseAac': True},
+            })[1]
+            with host.open_media(nat_res['stream']['media'][len('/ext/media/'):]) as r:
+                self.assertEqual((200, 'audio/mp4', b'FAKE-M4A-DECRYPTED-PAYLOAD'), (r.status, r.headers.get('Content-Type'), r.read()))
+            self.assertEqual(before, len(decode_calls))
+
+            # 5) fMP4 DASH AAC manifest is still refused even when accept.codecs includes aac.
+            aac_dash = host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-dash', 'manifest': mpd(flac(TIDAL, codecs='mp4a.40.2'))},
+                'capabilities': caps,
+            })[1]
+            self.assertEqual((False, 'not-playable', None), (aac_dash['found'], aac_dash['reason'], aac_dash['stream']))
+        finally:
+            host.stop()
+            server.shutdown()
+            server.server_close()
+
+        # 6) Windows N/KN (wmf_probe=False) refuses an unexpected AAC progressive stream cleanly.
+        n_host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command, wmf_probe=lambda: False)
+        try:
+            refused = n_host.relay('POST', '/v1/audio', {
+                'track': {'id': 'aac-kn', 'url': 'https://cdn.example/a.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4'},
+                'capabilities': {'nativeAac': False, 'wav': True, 'mseAac': False},
+            })[1]
+            self.assertEqual((False, 'not-playable', None), (refused['found'], refused['reason'], refused['stream']))
+        finally:
+            n_host.stop()
+
+    def test_wav_cache_lru_evicts_oldest_and_keeps_recently_hit_track(self):
+        wavs = {f'/t{i}.m4a': b'RIFF' + bytes([i]) * 60 for i in (1, 2, 3)}
+        decode_count = []
+
+        def fake_decode(raw, content_type=''):
+            idx = raw[0]
+            decode_count.append(idx)
+            return b'RIFF' + bytes([idx]) * 60
+
+        class TaggedSource(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_GET(self):
+                idx = int(self.path.strip('/').split('.')[0][1:])
+                body = bytes([idx]) * 32
+                self.send_response(200)
+                self.send_header('Content-Type', 'audio/mp4')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), TaggedSource)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command,
+                             check_host=lambda h: h == '127.0.0.1', wmf_probe=lambda: True, aac_decoder=fake_decode)
+        try:
+            here = f'http://127.0.0.1:{server.server_port}'
+            m1 = host.register({'url': f'{here}/t1.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            m2 = host.register({'url': f'{here}/t2.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            m3 = host.register({'url': f'{here}/t3.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+
+            with host.open_media(m1) as r:
+                self.assertEqual(wavs['/t1.m4a'], r.read())
+            with host.open_media(m2) as r:
+                self.assertEqual(wavs['/t2.m4a'], r.read())
+            self.assertEqual([1, 2], decode_count)
+            self.assertEqual([m1, m2], list(host._wav_cache))
+
+            # Re-request m1 (cache hit) -> promotes m1 to most recently used; m2 becomes LRU.
+            with host.open_media(m1, 'bytes=0-15') as r:
+                self.assertEqual((206, wavs['/t1.m4a'][:16]), (r.status, r.read()))
+            self.assertEqual([1, 2], decode_count)
+            self.assertEqual([m2, m1], list(host._wav_cache))
+
+            # Request m3 -> exceeds WAV_CACHE_KEEP=2, evicts m2 while keeping m1 and m3.
+            with host.open_media(m3) as r:
+                self.assertEqual(wavs['/t3.m4a'], r.read())
+            self.assertEqual([1, 2, 3], decode_count)
+            self.assertEqual([m1, m3], list(host._wav_cache))
+            self.assertEqual(len(wavs['/t1.m4a']) + len(wavs['/t3.m4a']), host._wav_cache_bytes)
+
+            # m1 is still cached (no re-decode); m2 was evicted (triggers re-decode).
+            with host.open_media(m1) as r:
+                self.assertEqual(wavs['/t1.m4a'], r.read())
+            self.assertEqual([1, 2, 3], decode_count)
+            with host.open_media(m2) as r:
+                self.assertEqual(wavs['/t2.m4a'], r.read())
+            self.assertEqual([1, 2, 3, 2], decode_count)
+            self.assertEqual([m1, m2], list(host._wav_cache))
+        finally:
+            host.stop()
+            server.shutdown()
+            server.server_close()
+
+    def test_wav_cache_max_bytes_eviction_and_oversized_track_bypass(self):
+        sizes = {1: 60, 2: 60, 3: 120}
+        decode_count = []
+
+        def fake_decode(raw, content_type=''):
+            idx = raw[0]
+            decode_count.append(idx)
+            return b'RIFF' + bytes([idx]) * (sizes[idx] - 4)
+
+        class SizedSource(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_GET(self):
+                idx = int(self.path.strip('/').split('.')[0][1:])
+                body = bytes([idx]) * 16
+                self.send_response(200)
+                self.send_header('Content-Type', 'audio/mp4')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SizedSource)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command,
+                             check_host=lambda h: h == '127.0.0.1', wmf_probe=lambda: True, aac_decoder=fake_decode)
+        try:
+            here = f'http://127.0.0.1:{server.server_port}'
+            m1 = host.register({'url': f'{here}/t1.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            m2 = host.register({'url': f'{here}/t2.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            m3 = host.register({'url': f'{here}/t3.m4a', 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            with mock.patch.object(extension_host, 'WAV_CACHE_MAX_BYTES', 100):
+                # 1) m1 (60 B <= 100 B) is cached.
+                with host.open_media(m1) as r:
+                    self.assertEqual((200, 60), (r.status, len(r.read())))
+                self.assertEqual([m1], list(host._wav_cache))
+                self.assertEqual(60, host._wav_cache_bytes)
+
+                # 2) m2 (60 B): combined 120 B > 100 B -> evicts m1, keeps only m2.
+                with host.open_media(m2) as r:
+                    self.assertEqual((200, 60), (r.status, len(r.read())))
+                self.assertEqual([m2], list(host._wav_cache))
+                self.assertEqual(60, host._wav_cache_bytes)
+
+                # 3) m3 (120 B > 100 B cap): served cleanly (200 & 206) without caching or evicting m2.
+                with host.open_media(m3) as r:
+                    self.assertEqual((200, 120), (r.status, len(r.read())))
+                self.assertEqual([m2], list(host._wav_cache))
+                self.assertEqual(60, host._wav_cache_bytes)
+                with host.open_media(m3, 'bytes=0-19') as r:
+                    self.assertEqual((206, 20), (r.status, len(r.read())))
+                self.assertEqual([1, 2, 3, 3], decode_count, 'oversized track bypasses cache and decodes on demand')
+                self.assertEqual([m2], list(host._wav_cache))
+        finally:
+            host.stop()
+            server.shutdown()
+            server.server_close()
+
+    def test_wav_cache_concurrent_requests_decode_once(self):
+        fake_wav = b'RIFF' + bytes(range(200))
+        decode_lock = threading.Lock()
+        decode_calls = []
+
+        def slow_decode(raw, content_type=''):
+            import time
+            time.sleep(0.05)
+            with decode_lock:
+                decode_calls.append(raw)
+            return fake_wav
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Source)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command,
+                             check_host=lambda h: h == '127.0.0.1', wmf_probe=lambda: True, aac_decoder=slow_decode)
+        try:
+            here = f'http://127.0.0.1:{server.server_port}'
+            mid = host.register({'url': f'{here}/a.m4a', 'headers': {'X-Key': 'secret'},
+                                 'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            workers = 6
+            barrier = threading.Barrier(workers)
+            results = [None] * workers
+            errors = []
+
+            def worker(idx):
+                try:
+                    barrier.wait(timeout=5)
+                    if idx % 3 == 0:
+                        with host.open_media(mid) as r:
+                            results[idx] = (r.status, r.read())
+                    elif idx % 3 == 1:
+                        with host.open_media(mid, 'bytes=0-15') as r:
+                            results[idx] = (r.status, r.read())
+                    else:
+                        with host.open_media(mid, method='HEAD') as r:
+                            results[idx] = (r.status, r.headers.get('Content-Length'), r.read())
+                except Exception as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(workers)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join(timeout=10)
+
+            self.assertEqual([], errors)
+            self.assertEqual(1, len(decode_calls), 'decode_lock must serialize concurrent requests to a single decode')
+            for idx in range(workers):
+                if idx % 3 == 0:
+                    self.assertEqual((200, fake_wav), results[idx])
+                elif idx % 3 == 1:
+                    self.assertEqual((206, fake_wav[:16]), results[idx])
+                else:
+                    self.assertEqual((200, str(len(fake_wav)), b''), results[idx])
+        finally:
+            host.stop()
+            server.shutdown()
+            server.server_close()
+
+    def test_wav_cache_cleared_on_stop(self):
+        fake_wav = b'RIFF' + b'\x01' * 80
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Source)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = ExtensionHost('0.0-test', data=self.area / 'data', command=self.host.command,
+                             check_host=lambda h: h == '127.0.0.1', wmf_probe=lambda: True,
+                             aac_decoder=lambda raw, content_type='': fake_wav)
+        try:
+            here = f'http://127.0.0.1:{server.server_port}'
+            m1 = host.register({'url': f'{here}/a.m4a', 'headers': {'X-Key': 'secret'},
+                                'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            m2 = host.register({'url': f'{here}/b.m4a', 'headers': {'X-Key': 'secret'},
+                                'codec': 'aac', 'mimeType': 'audio/mp4', 'transcode_aac': True})
+            with host.open_media(m1) as r:
+                self.assertEqual(200, r.status)
+            with host.open_media(m2) as r:
+                self.assertEqual(200, r.status)
+            self.assertEqual(2, len(host._wav_cache))
+            self.assertEqual(len(fake_wav) * 2, host._wav_cache_bytes)
+
+            host.stop()
+            self.assertEqual({}, host._wav_cache)
+            self.assertEqual(0, host._wav_cache_bytes)
+        finally:
+            host.stop()
+            server.shutdown()
+            server.server_close()
+
+    def test_parse_byte_range_ignores_multi_range_and_non_byte_units(self):
+        self.assertEqual(('full', 0, 99), extension_host._parse_byte_range(None, 100))
+        self.assertEqual(('full', 0, 99), extension_host._parse_byte_range('bytes=0-1,2-3', 100))
+        self.assertEqual(('full', 0, 99), extension_host._parse_byte_range('items=0-5', 100))
+        self.assertEqual(('full', 0, 99), extension_host._parse_byte_range('bytes=', 100))
+        self.assertEqual(('partial', 0, 0), extension_host._parse_byte_range('bytes=0-0', 100))
+        self.assertEqual(('partial', 90, 99), extension_host._parse_byte_range('bytes=-10', 100))
+        self.assertEqual(('unsatisfiable', None, None), extension_host._parse_byte_range('bytes=100-', 100))
+        self.assertEqual(('unsatisfiable', None, None), extension_host._parse_byte_range('bytes=-0', 100))
+        self.assertEqual(('unsatisfiable', None, None), extension_host._parse_byte_range('bytes=20-10', 100))
 
 
 if __name__ == '__main__':

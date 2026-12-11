@@ -16,7 +16,8 @@
 
 - 확장을 설치본에 넣지 않는다. 확장 목록은 Myspoti 스토어와 같은 방식, 같은 규칙으로 보인다(자체 선정 없음, 추천 없음). 공식 저장소, 사용자가 추가한 저장소, `myspoti-extension` 토픽 검색 결과 외의 목록을 PC판이 따로 두지 않고, 특정 확장만 다르게 다루지 않는다. README에서도 특정 확장을 안내하거나 추천하지 않는다.
 - 특정 확장이나 서비스에 맞춘 처리를 넣지 않는다. Myspoti 확장 API만 따른다.
-- 암호화된 음원의 해제(Myspoti 엔진의 PatternedBlowfish를 쓰는 Deezer식 해제)는 연결하지 않는다. 기술적 보호조치 무력화 소지가 있어서다. 이런 음원을 주는 확장의 곡은 Spotify가 재생한다.
+- 암호화된 음원(PatternedBlowfish)은 소유자 확정 방침(2026-12-11)에 따라 실행기 내부 복호화 중계(`/v1/media/{token}`)로 연결함. 불투명 `mediaToken`만 도우미에 전달하며 원시 URL · 헤더 · `keyHex` · `ivHex` · `transform`은 페이지와 로그에 노출하지 않음
+- `manifest + transform` 조합과 DRM 음원은 거절함
 - 확장 권한(actions) 동의, 허용 호스트, 요청 횟수와 응답 크기 제한은 Myspoti 엔진의 검사를 그대로 쓴다.
 
 ## 실측 사실
@@ -28,6 +29,16 @@
 | FLAC (audio/flac, ogg, mp4) | probably | MP4 안의 FLAC만 지원 |
 | Opus, Vorbis, MP3 | probably | Opus, MP3 지원 |
 | AAC | 미지원 | 미지원 |
+
+2026-12-11 현 고정 `SpotifyHangul` 1.3.9.2055(내장 Chrome 156.0.8078.80) CDP 재측정 결과:
+
+| 형식 | `<audio>` canPlayType | MediaSource | 비고 |
+|---|---|---|---|
+| AAC-LC (`audio/mp4; codecs="mp4a.40.2"`) | `""` | `false` | `AudioDecoder.isConfigSupported` `false` |
+| HE-AAC (`audio/mp4; codecs="mp4a.40.5"`) | `""` | `false` | — |
+| `audio/aac` · `audio/x-m4a` | `""` | — | 직접 재생 불가 |
+| FLAC · MP3 · Opus · Vorbis | `probably` | `true` (MP4 FLAC · WebM Opus · MPEG) | 직접 재생 |
+| PCM WAV (`audio/wav` · `audio/wav; codecs="1"`) | `maybe` · `probably` | — | `AudioContext.decodeAudioData` `true` |
 
 지원 판정까지만 확인했고 실제 FLAC 파일 재생은 하지 않았다. 확인 뒤 Spotify는 한글 가사 실행 명령으로 다시 열었고 디버깅 포트가 닫힌 것을 확인했다. 같은 날 Spotify가 로그인 자동 시작(`--autostart --minimized`)으로 도우미 0.7.11과 함께 떠 있는 것도 확인했다.
 
@@ -122,7 +133,9 @@ WebView2를 고른 이유와 대안은 다음과 같다.
 - 곡이 바뀌면 Spotify 안의 스크립트가 도우미에 그 곡의 음원을 묻는다. 도우미는 실행기에 묻고, 실행기는 켜진 오디오 소스를 순서대로 묻는다(곡당 15 초 안).
 - 음원이 있으면 Spotify를 일시정지하고, 도우미의 미디어 중계 주소를 `<audio>`로 재생한다. 중계는 확장이 준 헤더를 붙이고, Range 요청과 탐색을 넘기고, 주소가 401, 403, 404, 410으로 거절되면 실행기에 한 번 다시 묻는다. 리디렉션은 안드로이드의 ExtensionMediaHttp처럼 다룬다. 최대 5 번까지 따라가고, https에서 http로 내려가는 것과 이 컴퓨터나 사설망 주소(루프백, 사설, 링크 로컬, 예약 주소)로 가는 것은 따라가지 않는다. 호스트나 포트가 바뀌면 확장의 헤더를 빼고 보낸다. 확장 헤더의 Accept-Encoding은 넘기지 않는다(중계가 Content-Encoding을 넘기지 않으므로). 첫 주소는 엔진이 확장의 허용 호스트로 검사한 것이다. 이름 해석과 실제 연결 사이에 주소가 바뀌는 경우(DNS rebinding)는 막지 않는다.
 - 재생바, 탐색, 이전과 다음, 음량, 가사 싱크는 지금의 YouTube 직접 재생 경로(`youtube-links.js`의 `new Audio()`와 Spotify 정지 유지, ivLyrics의 외부 재생 시간)를 확장해 연결한다. 가사는 원래 Spotify 곡 ID를 그대로 쓰므로 시간 출처만 바꾼다.
-- 일반 FLAC, Opus, MP3, Vorbis 주소는 `<audio>`로, DASH 매니페스트(fragmented MP4 안의 FLAC 또는 Opus)는 같은 `<audio>`에 붙인 MediaSource로 재생한다(아래 "DASH 재생"). AAC와 DRM 음원은 재생하지 않는다.
+- 일반 FLAC · Opus · MP3 · Vorbis 주소와 실행기 내부 복호화 중계(`transformed: true`, `/v1/media/{token}`)는 `<audio>`로 재생함
+- Progressive AAC(`m4a` · `aac`)는 페이지 동적 코덱 감지(`canPlayType` · `MediaSource.isTypeSupported` · `audio/wav`)와 도우미 WMF 프로브(`wmf_aac.py`)로 자동 판정함. CEF 네이티브 AAC 지원 시 직접 재생, 미지원 시 Windows 내장 Media Foundation(`IMFSourceReader`)으로 16-bit PCM WAV 변환(`200`/`206`/`416`/`HEAD` Range 서빙, `Cache-Control: no-store`, 2곡 · 128 MiB LRU 캐시)을 수행하며, Windows N/KN 등 AAC MFT 미존재 환경이나 헤드리스 환경에서는 `"aac"`를 자동 제외함
+- DASH 매니페스트(fragmented MP4 안의 FLAC 또는 Opus)는 같은 `<audio>`에 붙인 MediaSource로 재생함(아래 "DASH 재생"). CEF MSE AAC 미지원(`mseAac: false`)이면서 Progressive용 `"aac"`가 활성화된 경우 `accept.manifestCodecs`에서 `"aac"`를 제외해 실행기 단계에서 fMP4 DASH AAC를 거절하고 차순위 소스로 폴백하며, 도우미 `dash_plan` 거절 방어 · `manifest + transform` · DRM 거절도 유지함
 
 ### DASH 재생
 
@@ -217,7 +230,8 @@ Tidal 계열 소스(Mornye, FLAC Bridge)는 음원을 주소 대신 MPEG-DASH �
 | `POST /v1/extensions/{id}/remove` | 제거 |
 | `POST /v1/extensions/{id}/update` | 업데이트 확인과 적용(권한이 늘면 다시 동의를 받는 `pending`을 돌려준다) |
 | `GET /v1/order`, `POST /v1/order` `{order}` | 오디오 소스 순서. `"spotify"`도 한 자리로 들어간다 |
-| `POST /v1/audio` `{track, ahead, accept}` | 순서대로 오디오 소스를 묻는다. `accept`는 PC가 재생할 수 있는 형식(`flac`, `opus`, `mp3`, `vorbis`)과 DASH 가능 여부(`manifest`)다. 도우미는 `manifest: true`를 보낸다. 받을 수 없는 답(AAC, `manifest: false`일 때의 manifest, 변환이 필요한 transform)은 다음 소스로 넘기고 기록에 남긴다. 결과: `{found, attempt, extension, name, stream:{url, headers, mimeType, codec, bitDepth, sampleRate, quality, expiresAt, manifest?}}` 또는 `{found:false, attempt, reason}`. DASH 답은 `url`이 빈 문자열이고 `manifest`에 확장이 준 base64 MPD가 그대로 온다 |
+| `POST /v1/audio` `{track, ahead, accept}` | 순서대로 오디오 소스를 묻는다. `accept`는 동적 코덱 목록(기본 `flac` · `opus` · `mp3` · `vorbis`, CEF 네이티브 AAC 또는 `CEF WAV + WMF AAC` 충족 시 `aac` 추가), `manifest: true`, `transform: true`이며 `mseAac: false`이면서 `codecs`에 `aac`가 포함된 경우 `manifestCodecs`에서 `aac`를 제외한다. `manifest + transform`과 미지원 코덱은 거절한다. 일반/DASH 답 외 `transform` 스트림은 `{transformed: true, mediaToken}`과 메타데이터만 반환하며 `url` · `headers` · `keyHex` · `ivHex` · `transform` · `manifest`를 제외한다 |
+| `GET /v1/media/{token}`, `HEAD /v1/media/{token}` | 실행기 내부 `PatternedBlowfish` 복호화 중계(`127.0.0.1` + `X-Hangul-Token`, `Cache-Control: no-store`, `Accept-Ranges: bytes`, `Connection: close` 미사용). `200`/`206`(`start-end` · `0-0` · `start-` · `-suffix`)/`416`/`HEAD`와 상류 `401`/`403`/`404`/`410`/`502`를 전파하며, 도우미는 페이지에 `/ext/media/<id>`로 재매핑한다 |
 | `POST /v1/audio/pick` `{track, source}` | 소스 선택기에서 고른 소스(또는 `"spotify"`)만 묻고, 실행기가 끝날 때까지 다음 곡에도 그 소스를 먼저 쓴다 |
 | `POST /v1/audio/again` `{track}` | 주소가 401, 403, 404, 410으로 거절됐을 때 고른 소스에 한 번 다시 묻는다 |
 | `POST /v1/attempts/note` `{trackId, open, detected, fallback, error}` | 재생기가 주소를 연 결과와 감지한 형식을 기록에 더한다 |

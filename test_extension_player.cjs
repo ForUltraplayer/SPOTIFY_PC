@@ -1963,3 +1963,78 @@ test('P2-2, P2-4, P3-1: failed() guards against yieldToLink/remote/dispose, onSo
         assert.equal(h3.audio().paused, true, 'P3-1: audio stays paused after wait timer window passes');
     } finally { h3.cleanup(); }
 });
+
+test('Model.detectCapabilities probes CEF AAC, MSE AAC, and WAV cleanly across Spotify 1.3.9, native AAC, and headless mocks', () => {
+    const spotify139 = {
+        document: {
+            createElement: tag => tag === 'audio' ? {
+                canPlayType: mime => ({
+                    'audio/mp4; codecs="mp4a.40.2"': '',
+                    'audio/mp4; codecs="mp4a.40.5"': '',
+                    'audio/aac': '',
+                    'audio/wav': 'maybe',
+                    'audio/wav; codecs="1"': 'probably',
+                }[mime] || ''),
+            } : null,
+        },
+        MediaSource: { isTypeSupported: mime => mime === 'audio/mp4; codecs="flac"' },
+    };
+    assert.deepEqual(Model.detectCapabilities(spotify139), { nativeAac: false, wav: true, mseAac: false });
+
+    const nativeAacHost = {
+        document: {
+            createElement: () => ({
+                canPlayType: mime => mime === 'audio/mp4; codecs="mp4a.40.2"' || mime === 'audio/wav; codecs="1"' ? 'probably' : '',
+            }),
+        },
+        MediaSource: { isTypeSupported: mime => mime === 'audio/mp4; codecs="mp4a.40.2"' },
+    };
+    assert.deepEqual(Model.detectCapabilities(nativeAacHost), { nativeAac: true, wav: true, mseAac: true });
+
+    // Headless / mock environment without canPlayType or MediaSource never throws and reports false.
+    assert.deepEqual(Model.detectCapabilities({}), { nativeAac: false, wav: false, mseAac: false });
+    assert.deepEqual(Model.detectCapabilities(null), { nativeAac: false, wav: false, mseAac: false });
+
+    // Runner manifestCodecs refusal ("DASH aac is not one of ...") localizes cleanly.
+    assert.equal(Model.note('ko', 'not playable here: DASH aac is not one of flac, mp3, opus, vorbis'),
+        'PC에서 재생하지 않는 형식: DASH aac 미지원(지원: flac, mp3, opus, vorbis)');
+    assert.equal(Model.note('en', 'not playable here: DASH aac is not one of flac, mp3, opus, vorbis'),
+        'a format the PC does not play: DASH aac is not supported (supported: flac, mp3, opus, vorbis)');
+});
+
+test('transformed and WMF WAV streams forward capabilities and switch/display badges identically to plain streams', dom, async () => {
+    const transformedFlac = found('media-tr1', {
+        transformed: true, codec: 'flac', bitDepth: 16, sampleRate: 44100, quality: 'FLAC · 16-bit · 44.1 kHz',
+    });
+    const wmfAac = found('media-aac1', {
+        transformed: true, codec: 'aac', bitDepth: null, sampleRate: 44100, quality: 'AAC · 44.1 kHz',
+    });
+    const h = harness({
+        answers: { [A]: transformedFlac, [B]: wmfAac },
+        engine: { playing: false },
+        routes: (route) => {
+            if (route === '/ext/media/media-aac1') {
+                return [206, '', { 'Content-Type': 'audio/wav', 'Content-Range': 'bytes 0-0/35280044' }];
+            }
+        },
+    });
+    try {
+        await flush();
+        const reqA = h.requests.find(r => r.route === '/ext/audio' && r.body.track.uri === A);
+        assert.ok(reqA && typeof reqA.body.capabilities === 'object', 'capabilities sent on /ext/audio');
+        assert.deepEqual({ ...reqA.body.capabilities }, { ...h.player.snapshot().capabilities });
+        assert.equal(h.player.snapshot().mode, 'extension');
+        assert.equal(h.player.snapshot().line, 'Source X · FLAC · 16-bit · 44.1 kHz');
+        assert.equal(h.audio().src, 'http://127.0.0.1:19643/ext/media/media-tr1');
+
+        // Switch to a transformed AAC stream served as audio/wav via WMF.
+        h.changeSong(B, 'AAC Track');
+        await flush();
+        assert.equal(h.player.snapshot().mode, 'extension');
+        assert.equal(h.player.snapshot().line, 'Source X · AAC · 44.1 kHz');
+        h.audio().duration = 200;
+        h.audio().fire('canplay');
+        await flush();
+        assert.ok(h.player.snapshot().detected.startsWith('audio/wav'), 'detected label reflects WAV output');
+    } finally { h.cleanup(); }
+});

@@ -692,7 +692,7 @@ const Model = (() => {
         const cd = masked.match(/^(rate-limited|server-down|network error|network),\s*(\d+)\s*s\s*left$/i);
         if (cd) return t(lang, 'detail_cooldown_left', t(lang, COOLDOWN_KEYS[cd[1].toLowerCase()] || 'outcome_network'), cd[2]);
         if (COOLDOWN_KEYS[low]) return t(lang, COOLDOWN_KEYS[low]);
-        const fmt = masked.match(/^([A-Za-z0-9_+.-]+)\s+is not one of\s+(.+)$/i);
+        const fmt = masked.match(/^((?:DASH\s+)?[A-Za-z0-9_+.-]+)\s+is not one of\s+(.+)$/i);
         if (fmt) return t(lang, 'detail_unsupported_codec', fmt[1], fmt[2]);
         if (low === 'no detail') return t(lang, 'detail_no_detail');
         if (low === 'not running' || low.endsWith(' is not running')) return t(lang, 'detail_not_running');
@@ -890,10 +890,32 @@ const Model = (() => {
         [...(store?.repos || []).flatMap(r => r.extensions || []), ...(store?.community?.extensions || [])].forEach(e => { if (e.action === 'update') ids.add(e.id); });
         return ids.size;
     }
+    /**
+     * Dynamically probe what audio codecs this Chromium/CEF renderer plays directly:
+     * native AAC via <audio>.canPlayType, MSE AAC via MediaSource.isTypeSupported, and 16-bit PCM WAV.
+     * Headless/mock environments without canPlayType safely report false for all capabilities.
+     */
+    function detectCapabilities(host) {
+        let probeEl = null;
+        try { probeEl = host?.document?.createElement?.('audio') || null; } catch { probeEl = null; }
+        const canPlay = mime => {
+            if (!probeEl || typeof probeEl.canPlayType !== 'function') return '';
+            try { return String(probeEl.canPlayType(mime) || '').trim().toLowerCase(); } catch { return ''; }
+        };
+        const mse = mime => {
+            if (typeof host?.MediaSource?.isTypeSupported !== 'function') return false;
+            try { return !!host.MediaSource.isTypeSupported(mime); } catch { return false; }
+        };
+        const nativeAac = Boolean(canPlay('audio/mp4; codecs="mp4a.40.2"') || canPlay('audio/mp4; codecs="mp4a.40.5"') || canPlay('audio/aac'));
+        const wav = Boolean(canPlay('audio/wav; codecs="1"') || canPlay('audio/wav'));
+        const mseAac = mse('audio/mp4; codecs="mp4a.40.2"') || mse('audio/mp4; codecs="mp4a.40.5"');
+        return { nativeAac, wav, mseAac };
+    }
+
     const httpsOnly = value => /^https:\/\/[^\s"'<>]+$/.test(String(value || '')) ? value : null;
 
     return { POLICY, STRINGS, language, t, maskText, qualityLabel, playbarLine, playbarTitle, sourceLine, classifyAsk, missReason, missShortLabel, missAction, detectedLabel, shouldAsk, onAnswer, handoverStep,
-        refused, previousAction, volumeFor, aheadFresh, mediaPath, dashPlan, dashNext, dashDetected, trackInfo, trackHex, isrcFrom, outcomeLabel, localizeDetail, localizeError, note, attemptLines, actionLabel, consent,
+        refused, previousAction, volumeFor, aheadFresh, mediaPath, dashPlan, dashNext, dashDetected, detectCapabilities, trackInfo, trackHex, isrcFrom, outcomeLabel, localizeDetail, localizeError, note, attemptLines, actionLabel, consent,
         keepChoices, changeLine, updateMessage, statusLine, settingFields, settingValues, orderMove, errorKey, clock,
         CATEGORIES, storeMatches, storeView, ratingLine, authorLine, incompatibleLine, storeButton, downloadsRepo, updateCount, httpsOnly };
 })();
@@ -910,6 +932,7 @@ function create(host, options = {}) {
     const t = (key, ...args) => Model.t(lang, key, ...args);
     const ivLyrics = options.ivLyrics || null, linkBusy = () => !!options.linkBusy?.();
     const P = Model.POLICY, now = () => Date.now();
+    const capabilities = Model.detectCapabilities(host);
     const audio = new host.Audio();
     audio.preload = 'auto';
     const originals = {}, wrappers = {}, listeners = [], savedNodes = new Map();
@@ -1167,7 +1190,7 @@ function create(host, options = {}) {
         // Refused (401, 403, 404, 410) or any other media failure: the source is asked once more.
         if (!retried && askAgain) {
             retried = true;
-            const { status, value } = await quiet(call('POST', '/ext/audio/again', { track: await withIsrc(current.track) }, P.lookupTimeoutMs));
+            const { status, value } = await quiet(call('POST', '/ext/audio/again', { track: await withIsrc(current.track), capabilities }, P.lookupTimeoutMs));
             if (disposed || song !== current || mode === 'spotify' || remote() || linkBusy()) { if (song === current) failing = false; return; }
             retryResult = { status, value };
             if (status === 200 && value.found && playable(value)) {
@@ -1297,7 +1320,7 @@ function create(host, options = {}) {
         const controller = new AbortController(); lookup = controller;
         const asked = await withIsrc(track);
         if (mine !== epoch || controller.signal.aborted || sourceBusy || activeScan) { if (lookup === controller) lookup = null; return; }
-        const { status, value } = await quiet(call('POST', '/ext/audio', { track: asked }, P.lookupTimeoutMs, controller.signal));
+        const { status, value } = await quiet(call('POST', '/ext/audio', { track: asked, capabilities }, P.lookupTimeoutMs, controller.signal));
         if (mine !== epoch || controller.signal.aborted || sourceBusy || activeScan) { if (lookup === controller) lookup = null; return; }
         lookup = null;
         // Why it stays with Spotify, shown in the tooltip/details: people read "not found" as a fault when the source only has encrypted audio.
@@ -1327,7 +1350,7 @@ function create(host, options = {}) {
         const entry = (Spicetify.Queue?.nextTracks || []).map(e => e?.contextTrack || e).find(e => /^spotify:track:/.test(String(e?.uri || '')));
         const next = Model.trackInfo(entry);
         if (!next || next.id === song.track.id || Model.aheadFresh(ahead.get(next.id), now())) return;
-        withIsrc(next).then(track => quiet(call('POST', '/ext/audio', { track, ahead: true }, P.lookupTimeoutMs))).then(({ status, value }) => {
+        withIsrc(next).then(track => quiet(call('POST', '/ext/audio', { track, ahead: true, capabilities }, P.lookupTimeoutMs))).then(({ status, value }) => {
             if (disposed || status !== 200 || !value.found || !playable(value)) return;
             if (value.name && value.extension) names.set(value.extension, value.name);
             ahead.set(next.id, { answer: value, at: now() });
@@ -1818,7 +1841,7 @@ function create(host, options = {}) {
         try {
             const track = await withIsrc(current.track);
             if (disposed || song !== current || mySeq !== scanSeq) return;
-            const { status, value } = await quiet(call('POST', '/ext/audio/pick', { track, source: id }, P.lookupTimeoutMs));
+            const { status, value } = await quiet(call('POST', '/ext/audio/pick', { track, source: id, capabilities }, P.lookupTimeoutMs));
             if (disposed || song !== current || mySeq !== scanSeq) return;
             if (remote()) { pickMessage.textContent = t('miss_remote'); miss = { uri: current.uri, reason: 'miss_remote' }; return; }
             if (linkBusy()) { pickMessage.textContent = t('miss_link_busy'); miss = { uri: current.uri, reason: 'miss_link_busy' }; return; }
@@ -1965,7 +1988,7 @@ function create(host, options = {}) {
         };
         const track = await withIsrc(current.track);
         if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) { finishIfMine(); return; }
-        const started = await quiet(call('POST', '/ext/audio/scan', { track }, P.lookupTimeoutMs, controller.signal));
+        const started = await quiet(call('POST', '/ext/audio/scan', { track, capabilities }, P.lookupTimeoutMs, controller.signal));
         if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) {
             if (started.status === 200 && started.value?.scanId) void cancelServerScan(started.value.scanId);
             finishIfMine(); return;
@@ -1973,7 +1996,7 @@ function create(host, options = {}) {
         // Legacy extensions-pc.jar without /v1/audio/scan returns 404: fall back cleanly to single-shot /ext/audio/again.
         if (started.status === 404) {
             scan.fallback = true;
-            const res = await quiet(call('POST', '/ext/audio/again', { track, refresh: true }, P.lookupTimeoutMs, controller.signal));
+            const res = await quiet(call('POST', '/ext/audio/again', { track, refresh: true, capabilities }, P.lookupTimeoutMs, controller.signal));
             if (disposed || song !== current || mySeq !== scanSeq || controller.signal.aborted) { finishIfMine(); return; }
             finishIfMine();
             applyManualScanResult(current, res.status, res.value, null);
@@ -2628,6 +2651,7 @@ function create(host, options = {}) {
             seconds: extSeconds(), detected, lead, ahead: [...ahead.keys()], line: line.hidden ? null : line.textContent, lineTitle: line.hidden ? null : line.title,
             busy: sourceBusy, miss: miss && miss.uri === song?.uri ? miss.reason : null,
             scanning: activeScan ? { scanId: activeScan.scanId, status: activeScan.status, completed: activeScan.completed, total: activeScan.total } : null,
+            capabilities: { ...capabilities },
             dash: dash ? { segments: dash.plan.segments.length, last: dash.last, bytes: dash.bytes, buffered: dash.buffer ? bufferedRanges(dash.buffer.buffered) : [] } : null }),
         dispose() {
             if (disposed) return;
