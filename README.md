@@ -4,11 +4,11 @@
 
 Spotify 데스크톱 가사 화면에 일본어 노래의 한글 발음을 같이 띄워 줍니다. 한음, 나무위키에 올라와 있는 한글 발음을 가져와 Spotify 가사와 줄 단위로 맞춥니다. YouTube 링크도 Spotify 곡과 같은 목록에서 재생할 수 있습니다.
 
-[SpotX](https://github.com/SpotX-Official/SpotX) + [Spicetify](https://github.com/spicetify/cli) + [ivLyrics](https://github.com/ivLis-Studio/ivLyrics) 기반이고, 현재 공개 버전은 1.0.0입니다.
+[SpotX](https://github.com/SpotX-Official/SpotX) + [Spicetify](https://github.com/spicetify/cli) + [ivLyrics](https://github.com/ivLis-Studio/ivLyrics) 기반이고, 현재 공개 버전은 1.0.1입니다.
 
 > 개인이 취미로 만든 비공식 프로젝트입니다. 유지보수와 업데이트를 보장하지 않으니 [면책](#면책) 내용을 먼저 읽어 주세요.
 
-**[⬇ 다운로드 (v1.0.0)](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.0)** · [버전별 변경 내역](https://github.com/ForUltraplayer/SPOTIFY_PC/releases)
+**[⬇ 다운로드 (v1.0.1)](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.1)** · [버전별 변경 내역](https://github.com/ForUltraplayer/SPOTIFY_PC/releases)
 
 > 0.9.0부터 앱 이름이 **Spotify-ex**로 바뀌었습니다. 바탕화면과 시작 메뉴의 바로가기는 업데이트 때 새로 만들어지지만, 작업 표시줄이나 시작 화면에 고정한 아이콘은 새 **Spotify-ex** 바로가기로 다시 고정해 주세요.
 
@@ -16,7 +16,7 @@ Spotify 데스크톱 가사 화면에 일본어 노래의 한글 발음을 같�
 
 Spotify, SpotX, Python을 미리 깔아 둘 필요 없습니다. 설치 파일에 Python과 Node가 들어 있습니다.
 
-1. `SpotifyHangul-1.0.0-Setup.exe`를 받아 실행합니다.
+1. `SpotifyHangul-1.0.1-Setup.exe`를 받아 실행합니다.
 2. 설치 폴더를 고릅니다. 기본값은 `%LOCALAPPDATA%\Programs\SpotifyHangul`입니다.
 3. 설치 중에 공식 Spotify 파일(약 150 MB)을 내려받습니다.
 
@@ -100,6 +100,7 @@ Spotify, SpotX, Python을 미리 깔아 둘 필요 없습니다. 설치 파일�
 - 0.9.9: 한글 발음 자료 조회 개선. 장음 기호(ー)가 든 발음 인식, 「제목(가수)」 문서 우선 조회, 괄호 꼬리표 제외 제목 조회, 로마자 제목(예: Gira Gira)과 가수 문서 곡명 대조, 예전 자동 발음 결과 1회 재조회
 - 0.9.10: ivLyrics 버전 상한 해제(원작자가 LGPL-2.1로 복원, 이번 버전은 7.1.17 유지), 확장 실행용 Java를 보안 수정판 21.0.13.1+2로 교체
 - 1.0.0: 한글 발음 자료 설정 자동 저장(체크 항목은 즉시, 주소는 Enter · 입력란 이탈 · 창 닫힘 시)과 설정 저장 버튼 제거, 확장 음원 첫 주소의 내부 주소 요청 차단, Spotify 설치 파일 공식 주소 실패 시 미러로 재시도
+- 1.0.1: 내장 Node.js 24.24.0 · yt-dlp 2026.12.06 · yt-dlp-ejs 0.9.0과 확장 실행기 2.4.1-hangul.6 적용, 확장 비동기 일괄 스캔 · 20종 미연결 사유 · 설정 혼합 저장 · 한글 발음 즉시 재조회 추가, PatternedBlowfish 실행기 복호화 중계 · 동적 코덱 감지 · Windows Media Foundation Progressive AAC → PCM WAV 디코딩 지원
 
 </details>
 
@@ -112,7 +113,7 @@ Spotify, SpotX, Python을 미리 깔아 둘 필요 없습니다. 설치 파일�
 ## 업데이트 / 제거
 
 - **자동 업데이트**: 바로가기로 실행하면 새 버전을 확인합니다 (마지막 확인에서 4 시간 이후 재조회). 새 버전이 있으면 업데이트할지 묻고, 「예」를 누르면 내려받은 뒤 Spotify를 닫고 설치해 다시 실행합니다. 프로필 메뉴의 「업데이트 확인」으로 바로 확인할 수도 있습니다.
-- **직접 설치 / 업데이트**: Spotify와 가사창을 종료하고 `SpotifyHangul-1.0.0-Setup.exe`를 같은 폴더에 다시 설치합니다.
+- **직접 설치 / 업데이트**: Spotify와 가사창을 종료하고 `SpotifyHangul-1.0.1-Setup.exe`를 같은 폴더에 다시 설치합니다.
 - **제거**: Windows 설정 > 앱 > 설치된 앱에서 **Spotify-ex**를 제거합니다. 기존 Spotify와 발음 캐시는 남습니다.
 
 통합 Spotify 자체의 자동 업데이트는 패치 유지를 위해 막아 둡니다. Spotify 버전은 새 설치본으로 올라갑니다.

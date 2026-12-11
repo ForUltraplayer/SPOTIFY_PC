@@ -89,12 +89,12 @@
       ]
     },
     "extensions_pc": {
-      "version": "2.4.1-hangul.4",
+      "version": "2.4.1-hangul.6",
       "repository": "ForUltraplayer/SPOTIFY_ANDROID",
       "track": "release",
-      "revision": "2ca676968f0784e765de65703b59d33607394d10",
-      "artifact": "extensions-pc-2.4.1-hangul.4.jar",
-      "source_artifact": "SPOTIFY_ANDROID-2.4.1-hangul.4-source.zip",
+      "revision": "7a028f550fc7c2779c5e96878cd88e5a8533cf32",
+      "artifact": "extensions-pc-2.4.1-hangul.6.jar",
+      "source_artifact": "SPOTIFY_ANDROID-2.4.1-hangul.6-source.zip",
       "license": "GPL-3.0",
       "notices": {
         "Extensions-Rhino-MPL-2.0.txt": "MPL-2.0.txt"
@@ -227,15 +227,15 @@
       "sha256": "90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4",
       "bytes": 9818548
     },
-    "extensions-pc-2.4.1-hangul.4.jar": {
-      "url": "https://github.com/ForUltraplayer/SPOTIFY_PC/releases/download/v1.0.0/extensions-pc-2.4.1-hangul.4.jar",
-      "sha256": "0a880eff1a70481ecafd9caab8c5e6693f6399cf44a3d9d6c92f3aa185877883",
-      "bytes": 8360128
+    "extensions-pc-2.4.1-hangul.6.jar": {
+      "url": "https://github.com/ForUltraplayer/SPOTIFY_ANDROID/releases/download/v2.4.1-hangul.6/extensions-pc-2.4.1-hangul.6.jar",
+      "sha256": "4eb1fbbdcfbbb7d2782ad2b5dd063c4d6ae2fb4f67779716debd9ef6cf1bf956",
+      "bytes": 8485260
     },
-    "SPOTIFY_ANDROID-2.4.1-hangul.4-source.zip": {
-      "url": "https://codeload.github.com/ForUltraplayer/SPOTIFY_ANDROID/zip/2ca676968f0784e765de65703b59d33607394d10",
-      "sha256": "c28dccd036a787585d30cc353bd50f56016f90db25f56a3c53c17643458ab764",
-      "bytes": 8845143
+    "SPOTIFY_ANDROID-2.4.1-hangul.6-source.zip": {
+      "url": "https://codeload.github.com/ForUltraplayer/SPOTIFY_ANDROID/zip/7a028f550fc7c2779c5e96878cd88e5a8533cf32",
+      "sha256": "dffefb7f488f6b41bfa8b388ed3d19aae4c55603115eca07aa91811b19538095",
+      "bytes": 8947351
     },
     "spicetify-2.46.7-windows-x64.zip": {
       "url": "https://github.com/spicetify/cli/releases/download/v2.46.7/spicetify-2.46.7-windows-x64.zip",
