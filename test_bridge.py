@@ -2,6 +2,7 @@
 # @brief Verify extraction, safe matching, cache behavior, and source URL restrictions.
 import tempfile
 import json
+import time
 import unittest
 import threading
 from pathlib import Path
@@ -10,6 +11,7 @@ from bridge import (MATCHING_VERSION, LyricDocument, extract_pairs, align_lines,
                     title_match_key)
 from phonetics import kana_to_hangul, japanese_to_hangul
 import urllib.parse
+from urllib.error import HTTPError
 from unittest.mock import Mock, MagicMock, patch
 from bridge import youtube_metadata
 from youtube_stream import select_stream, youtube_stream
@@ -667,6 +669,99 @@ class ReaderTests(unittest.TestCase):
             result = reader.resolve(dict(title='Test', artist='Artist', text=TEXT, automatic_fallback=True))
         self.assertEqual(result['reading_kind'], 'automatic')
         self.assertEqual(result['matching_version'], MATCHING_VERSION)
+
+    def unanswered(self, error):
+        def fetch(url):
+            raise error(url) if callable(error) else error
+        return fetch
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_automatic_result_after_an_unanswered_source_says_when_to_ask_again(self):
+        params = dict(title='Test', artist='Artist', text=TEXT, automatic_fallback=True)
+        errors = {'offline': OSError('Network unavailable'), 'timeout': TimeoutError('timed out'),
+                  'blocked': lambda url: HTTPError(url, 403, 'Forbidden', {}, None),
+                  'server error': lambda url: HTTPError(url, 503, 'Unavailable', {}, None)}
+        for name, error in errors.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                before = time.time()
+                result = Reader(directory, self.unanswered(error)).resolve(params)
+                self.assertEqual(result['reading_kind'], 'automatic')
+                self.assertGreaterEqual(result['retry_at'], before + 600)
+        missing = {'no page': lambda url: HTTPError(url, 404, 'Not Found', {}, None),
+                   'not a lyric page': ValueError('source_not_html')}
+        for name, error in missing.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                self.assertNotIn('retry_at', Reader(directory, self.unanswered(error)).resolve(params))
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_only_the_document_search_not_answering_is_also_asked_again(self):
+        def fetch(url):
+            if '/Search?' in url or 'haneum.site/songs?' in url:
+                raise OSError('Network unavailable')
+            raise HTTPError(url, 404, 'Not Found', {}, None)
+        with tempfile.TemporaryDirectory() as directory:
+            result = Reader(directory, fetch).resolve(
+                dict(title='Test', artist='Artist', text=TEXT, automatic_fallback=True))
+        self.assertIn('retry_at', result)
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_unanswered_lookups_wait_longer_each_time_and_recover(self):
+        calls = []
+        def offline(url):
+            calls.append(url)
+            raise OSError('Network unavailable')
+        params = dict(title='Test', artist='Artist', text=TEXT, automatic_fallback=True)
+        with tempfile.TemporaryDirectory() as directory, patch('bridge.time.time') as clock:
+            clock.return_value = now = 1_000_000.0
+            reader = Reader(directory, offline)
+            for delay in (600, 3600, 6 * 3600, 86400, 86400):
+                self.assertEqual(reader.resolve(params)['retry_at'], now + delay)
+                asked = len(calls)
+                # Asked again too soon (one song on repeat): no request, and the wait is not pushed back.
+                clock.return_value = now + 599
+                self.assertEqual(reader.resolve(params)['retry_at'], now + delay)
+                self.assertEqual(len(calls), asked)
+                clock.return_value = now = now + delay
+            reader.fetcher = lambda url: (HTML, url)
+            recovered = reader.resolve(params)
+            self.assertEqual(recovered['phonetic'], [reading for _, reading in PAIRS])
+            self.assertNotIn('retry_at', recovered)
+            self.assertFalse(reader.unanswered)
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_quick_retries_of_one_play_count_as_one_unanswered_lookup(self):
+        params = dict(title='Test', artist='Artist', text=TEXT, track_id='test', foreground=True)
+        with tempfile.TemporaryDirectory() as directory, patch('bridge.time.time', return_value=1_000_000.0):
+            reader = Reader(directory, self.unanswered(OSError('Network unavailable')))
+            for attempt in range(4):
+                with self.assertRaises(LookupError):
+                    reader.resolve({**params, 'retry_attempt': attempt})
+            result = reader.resolve({**params, 'automatic_fallback': True})
+        self.assertEqual(result['retry_at'], 1_000_000.0 + 600)
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_a_partial_reading_kept_through_a_failed_refresh_is_also_asked_again(self):
+        params = dict(title='Test', artist='Artist', text=TEXT + '\n' + TEXT + '\n新しい世界', automatic_fallback=True)
+        with tempfile.TemporaryDirectory() as directory:
+            reader = Reader(directory, lambda url: (HTML, url))
+            self.assertNotIn('retry_at', reader.resolve(params))
+            next(iter(reader.cache.values())).pop('matching_version')
+            reader.fetcher = self.unanswered(OSError('Network unavailable'))
+            kept = reader.resolve(params)
+            self.assertEqual((kept['reading_kind'], kept['matched']), ('mixed', 10))
+            self.assertIn('retry_at', kept)
+            self.assertNotIn('retry_at', json.dumps(reader.cache))
+
+    @unittest.skipUnless(pykakasi, 'Local dictionary is required')
+    def test_a_source_that_answers_without_the_song_ends_the_retries(self):
+        params = dict(title='Test', artist='Artist', text=TEXT, automatic_fallback=True)
+        with tempfile.TemporaryDirectory() as directory, patch('bridge.time.time') as clock:
+            clock.return_value = 1_000_000.0
+            reader = Reader(directory, self.unanswered(OSError('Network unavailable')))
+            self.assertIn('retry_at', reader.resolve(params))
+            clock.return_value += 600
+            reader.fetcher = lambda url: ('<html>자료 없음</html>', url)
+            self.assertNotIn('retry_at', reader.resolve(params))
 
     def test_title_with_artist_document_is_tried_before_the_bare_title(self):
         requested = []

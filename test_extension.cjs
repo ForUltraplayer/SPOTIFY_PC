@@ -381,6 +381,30 @@ test('cached all-automatic readings from older matching rules are looked up once
     }
 });
 
+test('automatic readings made while a source did not answer are looked up again when their wait ends', async () => {
+    const now = Date.now() / 1000;
+    for (const [retryAt, kept] of [[undefined, true], [now + 600, true], [now - 1, false]]) {
+        const cache = loadExtension({ phonetic: ['츠키노미치'], hangulReading: { generated_lines: [0],
+            phonetics_version: '2', matching_version: '0.3.2', ...(retryAt && { retry_at: retryAt }) } });
+        cache.harness.values.set('ivLyrics:hangul-web:automatic-fallback', 'true');
+        const result = await cache.getTranslation('test', 'ko', true, 'web-hangul');
+        assert.equal(result !== null, kept, `retry_at ${retryAt}`);
+    }
+});
+
+test('the time to ask again is stored with the automatic reading', async () => {
+    const retryAt = Date.now() / 1000 - 1;
+    const cache = loadExtension(null, { valid: true, phonetic: ['츠키노미치'], reading_kind: 'automatic', generated_lines: [0],
+        phonetics_version: '2', matching_version: '0.3.2', retry_at: retryAt });
+    const h = cache.harness;
+    h.values.set('ivLyrics:hangul-web:automatic-fallback', 'true');
+    const result = await h.context.window.HangulLyricsProvider.addon.translateLyrics({ trackId: 'test',
+        title: 'Test', artist: 'Artist', text: '月の道', lang: 'ko', sourceLang: 'ja', wantSmartPhonetic: true });
+    await cache.setTranslation('test', 'ko', true, { phonetic: result.phonetic }, 'web-hangul');
+    assert.equal(h.getSaved().hangulReading.retry_at, retryAt);
+    assert.equal(await cache.getTranslation('test', 'ko', true, 'web-hangul'), null);
+});
+
 test('partial results from an older matcher are retried without deleting other providers', async () => {
     const cache = loadExtension({ phonetic: ['기존 발음', '(발음 자료 없음)'] });
     assert.equal(await cache.getTranslation('test', 'ko', true, 'web-hangul'), null);

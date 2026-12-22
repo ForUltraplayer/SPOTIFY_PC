@@ -41,7 +41,7 @@ Per-song source URLs and automatic pronunciation are under **한글 발음 자�
 - Remembers matched sources for faster display next time
 - Falls back to searching without feat., by lead artist, or by the original song for covers
 - Retries failed lookups (up to 3 times, 2 s apart)
-- Automatic pronunciation for lines missing from the source (off by default, following Haneum/Namuwiki conventions)
+- Automatic pronunciation for lines missing from the source (off by default, following Haneum/Namuwiki conventions). When it was used because a source site did not answer, the source is looked up again the next time you play the song after at least 10 minutes (up to 24 hours if it keeps failing)
 - Per-track lyric timing in seconds, with undo
 
 **YouTube links**

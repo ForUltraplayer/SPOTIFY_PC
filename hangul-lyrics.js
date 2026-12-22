@@ -341,6 +341,8 @@
             if (metadata?.generated_lines?.length && metadata.phonetics_version !== '2') return null;
             // Songs that fell back to automatic readings under older matching rules get one more lookup.
             if (metadata?.generated_lines?.length && metadata.matching_version !== '0.3.2') return null;
+            // Made while a source did not answer: the song may have readings, so it is looked up again after the helper's wait.
+            if (metadata?.generated_lines?.length && metadata.retry_at <= Date.now() / 1000) return null;
             if (ours && result?.phonetic?.includes(NO_READING) && metadata?.matching_version !== '0.3.2') return null;
             if (ours && automaticEnabled() && result?.phonetic?.includes(NO_READING)) return null;
             if (metadata) {
