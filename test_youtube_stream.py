@@ -252,7 +252,7 @@ class ToolchainPackagingTests(unittest.TestCase):
         self.cache = Path(self.area.name) / 'cache'
         self.cache.mkdir(); self.root.mkdir()
         self.manifest = {'components': {}, 'artifacts': {}}
-        for name, version in (('yt_dlp', '2026.12.06'), ('yt_dlp_ejs', '0.9.0'), ('node', '24.24.0')):
+        for name, version in (('yt_dlp', '2026.12.12'), ('yt_dlp_ejs', '0.9.0'), ('node', '24.24.0')):
             component = {'version': version, 'artifact': name + '.zip', 'source_artifact': name + '.tar.gz'}
             self.manifest['components'][name] = component
             source = self.cache / component['source_artifact']

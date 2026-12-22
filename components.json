@@ -41,12 +41,12 @@
       "artifact": "nsis-3.13.zip"
     },
     "yt_dlp": {
-      "version": "2026.12.06",
+      "version": "2026.12.12",
       "repository": "yt-dlp/yt-dlp",
       "track": "release",
-      "revision": "8e2116f51251506f0f041f089695a375b528ed4b",
-      "artifact": "wheels/yt_dlp-2026.12.6-py3-none-any.whl",
-      "source_artifact": "yt_dlp-2026.12.6.tar.gz",
+      "revision": "86991dfea6bcfd83eb25c29579026f60460aed13",
+      "artifact": "wheels/yt_dlp-2026.12.12-py3-none-any.whl",
+      "source_artifact": "yt_dlp-2026.12.12.tar.gz",
       "license": "Unlicense",
       "required_ejs_version": "0.9.0",
       "delivery": "embedded-python-module"
@@ -182,15 +182,15 @@
       "sha256": "09b1893ee4063706574c1813abf479b8b51926633fbdb6f96aab8dc7b0976668",
       "bytes": 105870
     },
-    "wheels/yt_dlp-2026.12.6-py3-none-any.whl": {
-      "url": "https://files.pythonhosted.org/packages/0c/76/fe095c284a3f5e2e58d13e3df86a9b0469685e1807472d23a3e8891b7ded/yt_dlp-2026.12.6-py3-none-any.whl",
-      "sha256": "68889fa4cd4a5fc89487cd0c53bb7e33ec1ec8213df249604a6a6bb7adde1992",
-      "bytes": 3194206
+    "wheels/yt_dlp-2026.12.12-py3-none-any.whl": {
+      "url": "https://files.pythonhosted.org/packages/c8/b0/648ddb4e9c0a03af66f85e363f8034def1ca281c48e73118238e00676299/yt_dlp-2026.12.12-py3-none-any.whl",
+      "sha256": "76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974",
+      "bytes": 3201786
     },
-    "yt_dlp-2026.12.6.tar.gz": {
-      "url": "https://files.pythonhosted.org/packages/14/5d/f6f733e90d147668e330c5570315b1bea85182ee8dd879aa6e93588459d5/yt_dlp-2026.12.6.tar.gz",
-      "sha256": "3001cfa50c0f272c708a4c4b309fbfd0548334ae85b09d5488e338d878c62a75",
-      "bytes": 3061476
+    "yt_dlp-2026.12.12.tar.gz": {
+      "url": "https://files.pythonhosted.org/packages/70/4b/123639aafe53ea7809ab37f48ffbaaa455335aa519f48d1bc255119a684b/yt_dlp-2026.12.12.tar.gz",
+      "sha256": "972667be758bdcecc53a45bd8cadd16b90f36acc8d8e3678bda3edbb7fe44b0a",
+      "bytes": 3070558
     },
     "wheels/yt_dlp_ejs-0.9.0-py3-none-any.whl": {
       "url": "https://files.pythonhosted.org/packages/96/5b/283da7401a1450e3da44781dc95c6877ffb66769094e4cccf2a3f5443a66/yt_dlp_ejs-0.9.0-py3-none-any.whl",
