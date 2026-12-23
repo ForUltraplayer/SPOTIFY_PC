@@ -15,9 +15,9 @@ on:
         type: string
   push:
     branches: [main]
-    paths: ['components.json', 'release.json', 'requirements.txt', '*.py', '*.js', '*.css', '*.html', '*.ps1', '*.cjs', 'installer/**', 'scripts/**', 'tests/ui/**', 'third_party/**', '.github/workflows/dependencies.yml']
+    paths: ['components.json', 'release.json', 'requirements.txt', 'README.md', 'README.en.md', '*.py', '*.js', '*.css', '*.html', '*.ps1', '*.cjs', 'installer/**', 'scripts/**', 'tests/ui/**', 'third_party/**', '.github/workflows/dependencies.yml']
   pull_request:
-    paths: ['components.json', 'release.json', 'requirements.txt', '*.py', '*.js', '*.css', '*.html', '*.ps1', '*.cjs', 'installer/**', 'scripts/**', 'tests/ui/**', 'third_party/**', '.github/workflows/dependencies.yml']
+    paths: ['components.json', 'release.json', 'requirements.txt', 'README.md', 'README.en.md', '*.py', '*.js', '*.css', '*.html', '*.ps1', '*.cjs', 'installer/**', 'scripts/**', 'tests/ui/**', 'third_party/**', '.github/workflows/dependencies.yml']
 permissions:
   contents: read
   issues: write

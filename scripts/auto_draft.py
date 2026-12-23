@@ -45,11 +45,14 @@ def edit(path, replacements):
 
 
 def add_history(path, line):
-    """Append [line] after the last "- x.y.z: " entry of the README history."""
-    with open(ROOT / path, encoding='utf-8', newline='') as file: lines = file.read().split('\n')
-    last = max(i for i, row in enumerate(lines) if re.match(r'- \d+\.\d+\.\d+: ', row))
-    lines.insert(last + 1, line)
-    with open(ROOT / path, 'w', encoding='utf-8', newline='') as file: file.write('\n'.join(lines))
+    """Insert [line] before the first "- `x.y.z`: " entry of the newest-first README history."""
+    with open(ROOT / path, encoding='utf-8', newline='') as file: text = file.read()
+    newline = '\r\n' if '\r\n' in text else '\n'
+    lines = text.split(newline)
+    first = next((i for i, row in enumerate(lines) if re.match(r'- `\d+\.\d+\.\d+`: ', row)), None)
+    if first is None: raise ValueError(path+': changelog entry not found')
+    lines.insert(first, line)
+    with open(ROOT / path, 'w', encoding='utf-8', newline='') as file: file.write(newline.join(lines))
 
 
 def bump(old, new, changes):
@@ -58,14 +61,15 @@ def bump(old, new, changes):
     edit('release.json', [('"version": "'+old+'"', '"version": "'+new+'"'), ('"helper_version": "'+old+'"', '"helper_version": "'+new+'"')])
     # The READMEs name the public version, which stays behind release.json while a pre-release is out.
     with open(ROOT / 'README.md', encoding='utf-8') as file:
-        found = re.search(r'공개 버전은 (\d+\.\d+\.\d+)입니다', file.read())
+        found = re.search(r'공개 버전은 \*\*`(\d+\.\d+\.\d+)`\*\*입니다', file.read())
     if not found: raise ValueError('README.md: the public version sentence not found')
     public = found.group(1)
-    links = [('(v'+public+')', '(v'+new+')'), ('/tag/v'+public, '/tag/v'+new), ('SpotifyHangul-'+public+'-Setup.exe', 'SpotifyHangul-'+new+'-Setup.exe')]
-    edit('README.md', [('공개 버전은 '+public+'입니다', '공개 버전은 '+new+'입니다')] + links)
-    edit('README.en.md', [('Public version: '+public+'.', 'Public version: '+new+'.')] + links)
-    add_history('README.md', '- '+new+': '+', '.join(changes)+' 적용')
-    add_history('README.en.md', '- '+new+': '+', '.join(changes))
+    links = [('/tag/v'+public, '/tag/v'+new), ('SpotifyHangul-'+public+'-Setup.exe', 'SpotifyHangul-'+new+'-Setup.exe'),
+             (' \u2013 '+public+')</strong></summary>', ' \u2013 '+new+')</strong></summary>')]
+    edit('README.md', [('공개 버전은 **`'+public+'`**입니다', '공개 버전은 **`'+new+'`**입니다')] + links)
+    edit('README.en.md', [('Current public version: **`'+public+'`**.', 'Current public version: **`'+new+'`**.')] + links)
+    add_history('README.md', '- `'+new+'`: '+', '.join(changes)+' 적용')
+    add_history('README.en.md', '- `'+new+'`: '+', '.join(changes))
 
 
 def notes(old, new, rows, previous):
