@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -43,15 +44,26 @@ class AutoDraftTest(unittest.TestCase):
         self.assertIn('VERSION = "9.9.9"', self.read('bridge.py'))
         self.assertIn("version: '9.9.9',", self.read('hangul-lyrics.js'))
         self.assertEqual(2, self.read('release.json').count('"9.9.9"'))
-        for name in ('README.md', 'README.en.md'):
+        for name, sentence in (('README.md', '공개 버전은 **`{}`**입니다'),
+                               ('README.en.md', 'Current public version: **`{}`**.')):
             text = self.read(name)
+            self.assertIn(sentence.format('9.9.9'), text)
+            self.assertNotIn(sentence.format(self.old), text)
             self.assertIn('/tag/v9.9.9', text)
-            self.assertIn('SpotifyHangul-9.9.9-Setup.exe', text)
+            self.assertNotIn('/tag/v'+self.old, text)
+            self.assertEqual(before[name].count('SpotifyHangul-'+self.old+'-Setup.exe'),
+                             text.count('SpotifyHangul-9.9.9-Setup.exe'))
+            self.assertGreaterEqual(text.count('SpotifyHangul-9.9.9-Setup.exe'), 2)
             self.assertNotIn('SpotifyHangul-'+self.old+'-Setup.exe', text)
+            self.assertIn(' \u2013 9.9.9)</strong></summary>', text)
+            self.assertNotIn(' \u2013 '+self.old+')</strong></summary>', text)
             # History entries and "from x.y.z" sentences still name the version that shipped them.
-            self.assertEqual(before[name].count('- '+self.old+': '), text.count('- '+self.old+': '))
-            history = [row for row in text.split('\n') if row.startswith('- ') and ': ' in row and row[2].isdigit()]
-            self.assertEqual('- 9.9.9: ivLyrics 7.0.19'+(' 적용' if name == 'README.md' else ''), history[-1].rstrip('\r'))
+            old_entry = '- `'+self.old+'`: '
+            self.assertGreater(before[name].count(old_entry), 0)
+            self.assertEqual(before[name].count(old_entry), text.count(old_entry))
+            history = [row.rstrip('\r') for row in text.split('\n') if re.match(r'- `\d+\.\d+\.\d+`: ', row)]
+            self.assertEqual('- `9.9.9`: ivLyrics 7.0.19'+(' 적용' if name == 'README.md' else ''), history[0])
+            self.assertTrue(history[1].startswith(old_entry))
             self.assertEqual('\r\n' in before[name], '\r\n' in text)
 
     def test_bump_after_a_pre_release_moves_the_readmes_from_the_public_version(self):
@@ -63,12 +75,29 @@ class AutoDraftTest(unittest.TestCase):
             path.write_text(text.replace('9.9.8', self.old), encoding='utf-8')
         auto_draft.bump('9.9.8', '9.9.9', ['ivLyrics 7.0.19'])
         self.assertIn('"version": "9.9.9"', self.read('release.json'))
-        self.assertIn('공개 버전은 9.9.9입니다', self.read('README.md'))
-        self.assertIn('Public version: 9.9.9.', self.read('README.en.md'))
+        self.assertIn('공개 버전은 **`9.9.9`**입니다', self.read('README.md'))
+        self.assertIn('Current public version: **`9.9.9`**.', self.read('README.en.md'))
+        for name in ('README.md', 'README.en.md'):
+            text = self.read(name)
+            self.assertIn('/tag/v9.9.9', text)
+            self.assertIn('SpotifyHangul-9.9.9-Setup.exe', text)
+            self.assertIn(' \u2013 9.9.9)</strong></summary>', text)
 
     def test_bump_stops_when_a_file_changed_shape(self):
-        (self.area / 'README.en.md').write_text('no version here', encoding='utf-8')
-        with self.assertRaises(ValueError): auto_draft.bump(self.old, '9.9.9', ['ivLyrics 7.0.19'])
+        original = {name: (self.area / name).read_bytes() for name in FILES}
+        ko = self.read('README.md')
+        cases = (
+            ('missing README.md public version', 'README.md', 'no version here', 'public version sentence not found'),
+            ('missing README.en.md public version', 'README.en.md', 'no version here', 'Current public version'),
+            ('missing changelog summary range', 'README.md', ko.replace(' \u2013 '+self.old+')</strong></summary>', ')</strong></summary>'), '</strong></summary>'),
+            ('missing changelog entries', 'README.md', re.sub(r'(?m)^- `\d+\.\d+\.\d+`: .*$', '', ko), 'changelog entry not found'),
+        )
+        for label, target, content, expected in cases:
+            with self.subTest(label):
+                for name, raw in original.items(): (self.area / name).write_bytes(raw)
+                (self.area / target).write_text(content, encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, expected):
+                    auto_draft.bump(self.old, '9.9.9', ['ivLyrics 7.0.19'])
 
     def test_notes_carry_install_and_known_issues_to_the_new_setup(self):
         previous = ('### 변경 사항\r\n\r\n- old change\r\n\r\n### 설치와 업데이트\r\n\r\n- run `SpotifyHangul-0.7.11-Setup.exe`\r\n\r\n'
