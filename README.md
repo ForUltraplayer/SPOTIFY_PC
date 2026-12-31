@@ -27,7 +27,7 @@
 
 Spotify 데스크톱 가사 화면에 일본어 노래의 한글 발음을 함께 띄워 주는 Windows용 통합 설치본입니다. 한음과 나무위키에 올라와 있는 한글 발음을 가져와 Spotify 가사와 줄 단위로 맞추며, YouTube 링크와 Android **Myspoti-ex** 확장도 같은 재생목록에서 쓸 수 있습니다.
 
-[SpotX](https://github.com/SpotX-Official/SpotX) · [Spicetify](https://github.com/spicetify/cli) · [ivLyrics](https://github.com/ivLis-Studio/ivLyrics)를 기반으로 하며, 현재 공개 버전은 **`1.0.2`**입니다. Android 버전은 [SPOTIFY_ANDROID](https://github.com/ForUltraplayer/SPOTIFY_ANDROID)에서 받을 수 있습니다.
+[SpotX](https://github.com/SpotX-Official/SpotX) · [Spicetify](https://github.com/spicetify/cli) · [ivLyrics](https://github.com/ivLis-Studio/ivLyrics)를 기반으로 하며, 현재 공개 버전은 **`1.0.3`**입니다. Android 버전은 [SPOTIFY_ANDROID](https://github.com/ForUltraplayer/SPOTIFY_ANDROID)에서 받을 수 있습니다.
 
 > [!WARNING]
 > **비공식 취미 프로젝트**: 유지보수와 업데이트를 보장하지 않습니다. 사용 전 아래 [면책](#면책) 내용을 먼저 읽어 주세요. 또한 `0.9.0`부터 앱 이름이 **Spotify-ex**로 바뀌었으므로, 기존에 작업 표시줄이나 시작 화면에 고정한 아이콘은 새 **Spotify-ex** 바로가기로 다시 고정해 주세요.
@@ -47,7 +47,7 @@ Spotify 데스크톱 가사 화면에 일본어 노래의 한글 발음을 함�
 
 Spotify, SpotX, Python을 미리 설치해 둘 필요는 없습니다.
 
-1. [GitHub Releases](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.2)에서 `SpotifyHangul-1.0.2-Setup.exe`를 내려받아 **관리자 권한 없이 일반 더블클릭**으로 실행합니다.
+1. [GitHub Releases](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.3)에서 `SpotifyHangul-1.0.3-Setup.exe`를 내려받아 **관리자 권한 없이 일반 더블클릭**으로 실행합니다.
 2. 설치 폴더를 선택합니다. 기본값은 `%LOCALAPPDATA%\Programs\SpotifyHangul`입니다.
 3. 설치 중 공식 Spotify 파일(약 150 MB)을 내려받습니다.
 
@@ -75,7 +75,7 @@ Spotify, SpotX, Python을 미리 설치해 둘 필요는 없습니다.
 ### 업데이트 및 제거
 
 - **자동 업데이트**: 바로가기로 실행할 때 마지막 확인에서 4시간 이상 지났으면 새 버전을 확인합니다. 새 버전이 있으면 먼저 물어보고, 「예」를 누르면 내려받은 뒤 Spotify를 닫고 설치해 다시 실행합니다. 프로필 메뉴의 「업데이트 확인」으로 바로 확인할 수도 있습니다.
-- **수동 설치 · 업데이트**: Spotify와 가사창을 종료한 뒤 `SpotifyHangul-1.0.2-Setup.exe`를 같은 폴더에 다시 설치합니다.
+- **수동 설치 · 업데이트**: Spotify와 가사창을 종료한 뒤 `SpotifyHangul-1.0.3-Setup.exe`를 같은 폴더에 다시 설치합니다.
 - **제거**: Windows 설정 > 앱 > 설치된 앱에서 **Spotify-ex**를 제거합니다. 기존 Spotify와 발음 캐시는 남습니다.
 
 패치를 유지하기 위해 통합 Spotify 자체의 자동 업데이트는 막아 둡니다. Spotify 버전은 새 설치본을 통해 올라갑니다.
@@ -114,8 +114,9 @@ Spotify, SpotX, Python을 미리 설치해 둘 필요는 없습니다.
 </details>
 
 <details>
-<summary><strong>버전별 변경 내역 (0.7.2 – 1.0.2)</strong></summary>
+<summary><strong>버전별 변경 내역 (0.7.2 – 1.0.3)</strong></summary>
 
+- `1.0.3`: Spicetify 2.47.0 적용
 - `1.0.2`: 나무위키 · 한음이 응답하지 않아 만든 자동 발음의 자동 재조회(10분 뒤부터, 계속 실패하면 최대 24시간 간격) 추가, 내장 yt-dlp 2026.12.12 적용
 - `1.0.1`: 내장 Node.js 24.24.0 · yt-dlp 2026.12.06 · yt-dlp-ejs 0.9.0과 확장 실행기 2.4.1-hangul.6 적용, 확장 비동기 일괄 스캔 · 20종 미연결 사유 · 설정 혼합 저장 · 한글 발음 즉시 재조회 추가, PatternedBlowfish 실행기 복호화 중계 · 동적 코덱 감지 · Windows Media Foundation Progressive AAC → PCM WAV 디코딩 지원
 - `1.0.0`: 한글 발음 자료 설정 자동 저장(체크 항목은 즉시, 주소는 Enter · 입력란 이탈 · 창 닫힘 시)과 설정 저장 버튼 제거, 확장 음원 첫 주소의 내부 주소 요청 차단, Spotify 설치 파일 공식 주소 실패 시 미러로 재시도
