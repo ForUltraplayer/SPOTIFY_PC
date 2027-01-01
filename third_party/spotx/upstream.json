@@ -1,13 +1,13 @@
 {
   "repository": "https://github.com/SpotX-Official/SpotX",
-  "revision": "d85794fdc446feb2c66b62379278767bcf87dda3",
+  "revision": "33feb062c0c9e77450d1c284cdf8e12268cbee70",
   "license": "MIT",
   "files": {
-    "upstream-run.ps1": "2b18131a37c0c9945174517326cd46ee63475567fdd0da946cdb3f57001fe2e5",
-    "patches.json": "1390794fd166d8189e40467b02578bb3c50a4b911cec02a6e096aca2f6e1000b",
+    "upstream-run.ps1": "1341a2cea63bdaf96bd4adb935778b80ecf06f348ca7567b7d77936256ecc17e",
+    "patches.json": "b8005bf3942fdd626f61173fc5585eaf268f12772f06b207ba23d02ab3aa27e3",
     "en.ps1": "eadd557a173e4ba7520c28655204eb633589f8fb9122e2f0d9c1091314fada10",
-    "LICENSE": "40a1f5d0199616712c7f1ab0317b60c1a42e964fed80fb25baca798e1444fe40",
-    "patch-functions.ps1": "ffb44ce61913ed817309ffabed71a3e8f17043b9793c8c986a89c92af5201fbf",
-    "patch-calls.ps1": "07ce2b7849d42a65c21e06096d70ce0230075d76a16cbdff3ef0ea5927edea37"
+    "LICENSE": "94a598ed642c29d64742b3ccead47f8a1cbf5beacc6e0d4e494f120d0f46a878",
+    "patch-functions.ps1": "67fd7ebc065b73efdb76d5677b38c69e18b9c23446b85208f697563046239158",
+    "patch-calls.ps1": "3af13dc7cfef11846967096a32f318b4aecca4a791d9ed3b724f2b6b3666a54e"
   }
 }

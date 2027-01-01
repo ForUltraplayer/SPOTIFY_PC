@@ -27,7 +27,7 @@
 
 An all-in-one Windows installer that displays Korean (Hangul) pronunciation for Japanese songs inside the Spotify desktop lyrics view. It fetches readings from Haneum and Namuwiki, aligns them line by line against Spotify lyrics, and plays YouTube links alongside Spotify tracks with Android **Myspoti-ex** extension support.
 
-Built on [SpotX](https://github.com/SpotX-Official/SpotX), [Spicetify](https://github.com/spicetify/cli), and [ivLyrics](https://github.com/ivLis-Studio/ivLyrics). Current public version: **`1.0.2`**. For the Android companion, see [SPOTIFY_ANDROID](https://github.com/ForUltraplayer/SPOTIFY_ANDROID).
+Built on [SpotX](https://github.com/SpotX-Official/SpotX), [Spicetify](https://github.com/spicetify/cli), and [ivLyrics](https://github.com/ivLis-Studio/ivLyrics). Current public version: **`1.0.3`**. For the Android companion, see [SPOTIFY_ANDROID](https://github.com/ForUltraplayer/SPOTIFY_ANDROID).
 
 > [!WARNING]
 > **Unofficial hobby project**: Maintenance and updates are not guaranteed—please read the [Disclaimer](#disclaimer) first. Starting in `0.9.0`, the app was renamed to **Spotify-ex**; icons previously pinned to the taskbar or Start menu must be re-pinned from the new **Spotify-ex** shortcut.
@@ -47,7 +47,7 @@ Built on [SpotX](https://github.com/SpotX-Official/SpotX), [Spicetify](https://g
 
 No pre-installation of Spotify, SpotX, or Python is required.
 
-1. Download `SpotifyHangul-1.0.2-Setup.exe` from [GitHub Releases](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.2) and run it with a **plain double-click (not as administrator)**.
+1. Download `SpotifyHangul-1.0.3-Setup.exe` from [GitHub Releases](https://github.com/ForUltraplayer/SPOTIFY_PC/releases/tag/v1.0.3) and run it with a **plain double-click (not as administrator)**.
 2. Choose an install folder (default: `%LOCALAPPDATA%\Programs\SpotifyHangul`).
 3. The installer downloads the official Spotify files (~150 MB).
 
@@ -75,7 +75,7 @@ While enabled, the overlay launches automatically when opening lyrics or clickin
 ### Update and Uninstall
 
 - **Automatic updates**: The shortcut checks for new versions on launch if at least 4 hours have passed since the previous check. It asks before downloading, closes Spotify, installs, and relaunches. Trigger manually via 「업데이트 확인」 in the profile menu.
-- **Manual install / update**: Close Spotify and the overlay, then rerun `SpotifyHangul-1.0.2-Setup.exe` into the same folder.
+- **Manual install / update**: Close Spotify and the overlay, then rerun `SpotifyHangul-1.0.3-Setup.exe` into the same folder.
 - **Uninstall**: Windows Settings > Apps > Installed apps > **Spotify-ex**. Your existing Spotify install and pronunciation cache remain intact.
 
 Spotify's own auto-update is blocked to preserve patches; Spotify client versions update through new installer releases.
@@ -114,8 +114,9 @@ Spotify's own auto-update is blocked to preserve patches; Spotify client version
 </details>
 
 <details>
-<summary><strong>Changelog (0.7.2 – 1.0.2)</strong></summary>
+<summary><strong>Changelog (0.7.2 – 1.0.3)</strong></summary>
 
+- `1.0.3`: Spotify 1.3.14.3042, Spicetify 2.47.0, and latest SpotX (`33feb06`); existing installs re-download and re-patch Spotify on update, and ivLyrics stays on 7.1.17
 - `1.0.2`: automatic re-lookup of readings generated while Namuwiki or Haneum did not answer (after 10 minutes, up to 24 hours apart while failing); bundled yt-dlp 2026.12.12
 - `1.0.1`: bundled Node.js 24.24.0, yt-dlp 2026.12.06, yt-dlp-ejs 0.9.0 and extension runner 2.4.1-hangul.6; async extension scan, 20 diagnostic reasons, hybrid settings save and immediate Hangul reading re-lookup; PatternedBlowfish runner decryption relay, dynamic codec detection and Windows Media Foundation Progressive AAC to PCM WAV decoding
 - `1.0.0`: Hangul pronunciation settings save automatically (checkboxes at once, URL on Enter, blur, or close) and the Save button is removed; extension stream first-URL validation against internal addresses; fallback to mirror when the official Spotify installer download fails

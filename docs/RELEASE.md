@@ -15,7 +15,7 @@
 
 ## 포함 범위와 재현 빌드
 
-설치본은 자체 소스, 내장 Python, 의존 라이브러리와 사전, Spicetify 2.46.7, ivLyrics 7.1.17과 고정한 SpotX MIT 소스를 포함한다. 원본 고지는 licenses와 각 패키지 및 third_party/spotx/LICENSE에 유지한다. GPL 및 LGPL 구성 요소의 대응 소스 압축은 third_party_sources에 포함한다. Spotify 실행 파일, 계정 정보, 가사 묶음과 개인 캐시는 배포하지 않는다.
+설치본은 자체 소스, 내장 Python, 의존 라이브러리와 사전, Spicetify 2.47.0, ivLyrics 7.1.17과 고정한 SpotX MIT 소스를 포함한다. 원본 고지는 licenses와 각 패키지 및 third_party/spotx/LICENSE에 유지한다. GPL 및 LGPL 구성 요소의 대응 소스 압축은 third_party_sources에 포함한다. Spotify 실행 파일, 계정 정보, 가사 묶음과 개인 캐시는 배포하지 않는다.
 
 ```powershell
 python -m unittest discover -s . -p test_bridge.py -v

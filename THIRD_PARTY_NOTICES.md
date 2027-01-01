@@ -11,7 +11,7 @@
 
 PyKakasi의 원본 주소는 설치된 배포 정보에 기록된 [codeberg.org/miurahr/pykakasi](https://codeberg.org/miurahr/pykakasi)이다. 현재 개발용 `vendor/`에는 원본 배포 패키지의 고지가 있으나 이 폴더는 Git과 소스 초안에서 제외한다.
 
-Spotify 실행 파일은 배포하지 않는다. EXE 설치본에는 Spicetify 2.46.7과 ivLyrics 7.1.17 및 각각의 LGPL-2.1 원문과 전체 대응 소스 압축을 포함한다. ivLyrics의 등록 인터페이스에 발음 제공자를 연결하고 공개한 LyricsPlus 파서를 사용한다. Spotify 계정 정보와 인증 토큰을 소스나 배포물에 넣지 않는다.
+Spotify 실행 파일은 배포하지 않는다. EXE 설치본에는 Spicetify 2.47.0과 ivLyrics 7.1.17 및 각각의 LGPL-2.1 원문과 전체 대응 소스 압축을 포함한다. ivLyrics의 등록 인터페이스에 발음 제공자를 연결하고 공개한 LyricsPlus 파서를 사용한다. Spotify 계정 정보와 인증 토큰을 소스나 배포물에 넣지 않는다.
 
 한음과 나무위키 등에서 읽은 가사는 개인 PC에서 대조하고 캐시한다. 가사 전체와 개인 캐시는 배포물에 포함하지 않는다. 한음의 이용 조건에는 앞선 조사에서 확인하지 못한 항목이 남아 있으며 정식 배포 전에 확인해야 한다.
 
@@ -28,10 +28,10 @@ ivLyrics의 LyricsPlus 제공자와 결과 계약을 참조하는 호환 어댑�
 | 구성 요소 | 버전 | 라이선스 | 제공 방식 |
 | --- | --- | --- | --- |
 | CPython 내장 배포 | 3.13.17 x64 | PSF 및 포함된 제삼자 고지 | runtime/LICENSE.txt와 licenses/Python-LICENSE.txt |
-| Spicetify CLI | 2.46.7 | LGPL-2.1 | 원본 바이너리와 라이선스 및 전체 대응 소스 압축 |
+| Spicetify CLI | 2.47.0 | LGPL-2.1 | 원본 바이너리와 라이선스 및 전체 대응 소스 압축 |
 | ivLyrics PC | 7.1.17 | LGPL-2.1 | 전체 원본 소스와 대응 소스 압축 |
 | NSIS 설치 도구와 기본 zlib 압축 | 3.13 | zlib/libpng 등 원본 COPYING | licenses/NSIS-COPYING.txt |
-| SpotX 패치 | 3cfbdfd1fac3dc755155e434116e28b51acfec07 | MIT, Copyright (c) 2021-2026 amd64fox | third_party/spotx/LICENSE와 원본 전체 및 분리 패치 소스 |
+| SpotX 패치 | 33feb062c0c9e77450d1c284cdf8e12268cbee70 | MIT, Copyright (c) 2021-2027 amd64fox | third_party/spotx/LICENSE와 원본 전체 및 분리 패치 소스 |
 | Java 런타임(Eclipse Temurin, jlink 축소본) | 21.0.13.1+2 | GPL-2.0 with Classpath Exception 및 포함된 제삼자 고지 | ext-runtime/legal의 원본 고지, 대응 소스는 https://github.com/adoptium/jdk21u/tree/jdk-21.0.13.1+2 |
 | Myspoti 확장 실행기(extensions-pc) | 2.4.1-hangul.6 | GPL-3.0 | extensions/extensions-pc.jar와 third_party_sources의 안드로이드 저장소 소스 압축 |
 | 확장 실행기에 포함된 Kotlin 표준 라이브러리, kotlinx.coroutines, kotlinx.serialization, OkHttp, Okio | 실행기 빌드 고정 버전 | Apache-2.0 | licenses/Extensions-Apache-2.0.txt |
@@ -42,7 +42,7 @@ WebView2 런타임이 없는 PC(일부 Windows 10)에서는 확장 로그인 창
 
 PyKakasi, jaconv, Deprecated와 wrapt의 원본 소스 배포 압축도 third_party_sources에 제공한다. 각 설치 패키지의 dist-info 고지를 유지한다. 빌드에 사용한 공개 URL과 SHA-256은 licenses/distribution-inputs.json에 보존한다. 안드로이드의 현재 대응 소스와 APK 배포는 https://github.com/ForUltraplayer/SPOTIFY_ANDROID 에서 관리한다.
 
-버전 0.6.0은 Spotify 본체를 설치 중 공식 서버에서 내려받아 검증한 다음 로컬에서 패치한다. Spotify 바이너리는 소스 압축과 Setup.exe에 포함하지 않는다. SpotX 원본은 [기준 커밋](https://github.com/SpotX-Official/SpotX/tree/3cfbdfd1fac3dc755155e434116e28b51acfec07)에 고정하며 원본의 전체 설치 스크립트를 실행하지 않는다. 패치 전용 분리 방식과 외부 서비스 조건의 검토 한계는 docs/SPOTX_INTEGRATION.md에 기록한다.
+버전 0.6.0은 Spotify 본체를 설치 중 공식 서버에서 내려받아 검증한 다음 로컬에서 패치한다. Spotify 바이너리는 소스 압축과 Setup.exe에 포함하지 않는다. SpotX 원본은 [기준 커밋](https://github.com/SpotX-Official/SpotX/tree/33feb062c0c9e77450d1c284cdf8e12268cbee70)에 고정하며 원본의 전체 설치 스크립트를 실행하지 않는다. 패치 전용 분리 방식과 외부 서비스 조건의 검토 한계는 docs/SPOTX_INTEGRATION.md에 기록한다.
 
 ## 0.7.0 로컬 설치 후보의 기존 데스크톱 오버레이
 
